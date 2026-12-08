@@ -1,0 +1,124 @@
+import express from 'express';
+import { loadConfig } from './lib/config.js';
+import { createLineClient, verifySignature } from './lib/line.js';
+import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
+import { httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript } from './lib/pipeline.js';
+
+export function createApp({ config = loadConfig(), repo, line } = {}) {
+  repo ??= config.supabaseUrl && config.supabaseServiceKey
+    ? createSupabaseRepo(config.supabaseUrl, config.supabaseServiceKey)
+    : createMemoryRepo();
+  line ??= createLineClient({ accessToken: config.lineAccessToken });
+
+  const app = express();
+  app.disable('x-powered-by');
+
+  // CORS สำหรับหน้าเว็บ frontend
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && config.frontendOrigins.includes(origin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Vary', 'Origin');
+      res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
+
+  // ---------- ตัวตรวจสิทธิ์ ----------
+  // ระบบ voicebot เรียกด้วย header x-api-key
+  const requireVoicebot = (req, _res, next) => {
+    if (!config.voicebotApiKey && repo.kind === 'memory') return next(); // ทดสอบบนเครื่อง
+    if (!config.voicebotApiKey || req.get('x-api-key') !== config.voicebotApiKey) throw httpError(401, 'x-api-key ไม่ถูกต้อง');
+    next();
+  };
+  // พนักงานที่ล็อกอินจากหน้าเว็บ ส่ง Supabase access token มาใน Authorization: Bearer
+  const requireStaff = async (req, _res, next) => {
+    const token = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+    const user = token || repo.kind === 'memory' ? await repo.getUserFromToken(token) : null;
+    if (!user) throw httpError(401, 'กรุณาล็อกอิน');
+    req.user = user;
+    next();
+  };
+
+  // ---------- LINE Webhook (ต้องใช้ body ดิบเพื่อตรวจลายเซ็น) ----------
+  app.post('/api/line/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
+    if (!verifySignature(req.body, req.get('x-line-signature'), config.lineChannelSecret)) {
+      return res.status(401).json({ error: 'ลายเซ็น LINE ไม่ถูกต้อง' });
+    }
+    const payload = JSON.parse(req.body.toString('utf8') || '{}');
+    for (const ev of payload.events || []) {
+      // เชิญบอทเข้ากลุ่ม หรือมีข้อความในกลุ่ม → จำ Group ID ไว้ส่งสรุป
+      if (ev.source?.type === 'group' && ev.source.groupId && ['join', 'message', 'memberJoined'].includes(ev.type)) {
+        await repo.setSetting('line_group_id', ev.source.groupId);
+      }
+      if (ev.type === 'leave' && ev.source?.groupId && (await repo.getSetting('line_group_id')) === ev.source.groupId) {
+        await repo.setSetting('line_group_id', null);
+      }
+    }
+    res.json({ ok: true }); // LINE ต้องได้ 200 เสมอเมื่อลายเซ็นถูก
+  });
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/health', (_req, res) => res.json({ ok: true, store: repo.kind, line: line.configured }));
+
+  // ---------- API สำหรับ voicebot ----------
+  // ตอนรับสาย: เช็กว่าเป็นลูกค้าเก่าไหม เพื่อทักด้วยชื่อ
+  app.get('/api/customers/lookup', requireVoicebot, async (req, res) => {
+    const { phone, customer } = await lookupCaller(repo, req.query.phone);
+    if (!phone) throw httpError(400, 'phone ไม่ถูกต้อง');
+    res.json({ phone, known: Boolean(customer), customer: customer && { id: customer.id, name: customer.name, company: customer.company } });
+  });
+
+  // 1) วางสาย
+  app.post('/api/calls', requireVoicebot, async (req, res) => {
+    res.status(201).json(await recordCall(repo, req.body || {}));
+  });
+
+  // 2) ถอดความเสร็จ
+  app.patch('/api/calls/:id/transcript', requireVoicebot, async (req, res) => {
+    res.json(await saveTranscript(repo, req.params.id, req.body?.transcript));
+  });
+
+  // 3) สรุปเสร็จ → ส่ง LINE ทันที (ผลลัพธ์ stage = sent หรือ failed)
+  app.patch('/api/calls/:id/summary', requireVoicebot, async (req, res) => {
+    res.json(await saveSummaryAndPush(repo, line, req.params.id, req.body));
+  });
+
+  // ---------- API สำหรับหน้าเว็บ (พนักงาน) ----------
+  // ปุ่ม "ส่งใหม่" ในหน้าสถานะงาน
+  app.post('/api/calls/:id/push', requireStaff, async (req, res) => {
+    res.json(await pushToLine(repo, line, req.params.id));
+  });
+
+  // สถานะการเชื่อม LINE + โควตาข้อความเดือนนี้
+  app.get('/api/line/status', requireStaff, async (_req, res) => {
+    const groupId = await repo.getSetting('line_group_id');
+    const quota = line.configured ? await line.getQuota(groupId) : null;
+    res.json({ tokenSet: line.configured, groupConnected: Boolean(groupId), quota });
+  });
+
+  // ภาษาของสรุป และการใส่เบอร์โทรในสรุป
+  app.put('/api/settings/summary', requireStaff, async (req, res) => {
+    const lang = ['th', 'en', 'both'].includes(req.body?.lang) ? req.body.lang : 'both';
+    const prefs = { lang, includePhone: req.body?.includePhone !== false };
+    await repo.setSetting('summary_prefs', prefs);
+    res.json(prefs);
+  });
+
+  // ---------- error ----------
+  app.use((req, res) => res.status(404).json({ error: `ไม่พบ ${req.method} ${req.path}` }));
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    const status = err.status || (err.type === 'entity.parse.failed' ? 400 : 500);
+    if (status >= 500) console.error(err);
+    res.status(status).json({ error: status >= 500 ? 'เซิร์ฟเวอร์ขัดข้อง' : err.message });
+  });
+
+  return app;
+}
+
+// Vercel ใช้ default export นี้เป็น serverless function
+export default createApp();

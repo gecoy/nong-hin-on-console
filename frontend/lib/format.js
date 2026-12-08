@@ -1,0 +1,85 @@
+export function durationSec(call) {
+  if (!call.ended_at) return 0;
+  return Math.max(0, Math.round((new Date(call.ended_at) - new Date(call.started_at)) / 1000));
+}
+
+export function formatDuration(sec) {
+  const m = Math.floor(sec / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  return `${m}:${s} นาที`;
+}
+
+export function formatTime(iso) {
+  return new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function formatDate(iso) {
+  return new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+export function formatLongToday() {
+  return new Date().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+export function isToday(iso) {
+  return new Date(iso).toDateString() === new Date().toDateString();
+}
+
+// ชื่อที่ใช้แสดง: จากรายชื่อลูกค้า ถ้าไม่มีใช้จากข้อมูลที่บอทเก็บได้
+export function callerName(call, customer) {
+  return customer?.name || call.caller_name || 'ไม่ทราบชื่อ';
+}
+
+export function callerCompany(call, customer) {
+  return customer?.company || call.caller_company || (call.caller_name ? '' : 'ลูกค้าใหม่ ยังไม่ทราบชื่อ');
+}
+
+export const ENQUIRY_FIELDS = [
+  ['name', 'ชื่อ'],
+  ['company', 'บริษัท'],
+  ['stone_type', 'ชนิดหิน'],
+  ['size', 'ขนาด'],
+  ['quantity', 'จำนวน'],
+  ['delivery_location', 'สถานที่ส่ง'],
+];
+
+export function enquiryComplete(call) {
+  return ENQUIRY_FIELDS.every(([k]) => call.enquiry?.[k]);
+}
+
+export function greeting() {
+  const h = new Date().getHours();
+  if (h < 12) return 'สวัสดีตอนเช้า';
+  if (h < 17) return 'สวัสดีตอนบ่าย';
+  return 'สวัสดีตอนเย็น';
+}
+
+// สายที่ส่งเข้า LINE ไม่สำเร็จ
+export function needsFollowUp(call) {
+  return call.stage === 'failed';
+}
+
+// ขั้นตอนของแต่ละสาย: รับสาย → ถอดความ → สรุป → ส่ง LINE
+export const STAGES = [
+  ['received', 'รับสาย'],
+  ['transcribed', 'ถอดความ'],
+  ['summarized', 'สรุป'],
+  ['sent', 'ส่ง LINE'],
+];
+
+export function stageIndex(stage) {
+  if (stage === 'failed') return 3;
+  return Math.max(0, STAGES.findIndex(([k]) => k === stage));
+}
+
+export const LINE_TEXT_LIMIT = 5000;
+
+export function initialOf(name) {
+  return (name || '?').replace(/^คุณ/, '').trim().charAt(0) || '?';
+}
+
+// แพ็กเกจนาทีของลูกค้า (ตัวอย่าง: 300 นาทีต่อเดือน)
+export const MONTHLY_MINUTES = 300;
+
+// โควตาข้อความ LINE ของลูกค้า (ตัวอย่างสำหรับเดโม ของจริงดึงจาก LINE API: GET /v2/bot/message/quota และ /quota/consumption)
+export const DEMO_LINE_QUOTA = { plan: 'แพ็กเกจฟรี', limit: 300, used: 300, groupMembers: 6 };
