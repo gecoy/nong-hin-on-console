@@ -12,6 +12,8 @@ function header(call, lang, includePhone) {
     : (call.customer_type === 'new' ? 'ลูกค้าใหม่' : 'ลูกค้าเก่า');
   const parts = [lang === 'en' ? `Call ${time}` : `สายเข้า ${time}`, type];
   if (includePhone && call.caller_phone) parts.push(formatPhone(call.caller_phone));
+  if (call.caller_name) parts.push(call.caller_name);
+  if (call.topic && lang !== 'en') parts.push(call.topic);
   return parts.join(' · ');
 }
 

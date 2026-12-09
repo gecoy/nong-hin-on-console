@@ -2,7 +2,8 @@ import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createLineClient, verifySignature } from './lib/line.js';
 import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
-import { httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript } from './lib/pipeline.js';
+import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript } from './lib/pipeline.js';
+import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
@@ -87,6 +88,22 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
     res.json(await saveSummaryAndPush(repo, line, req.params.id, req.body));
   });
 
+  // 3.5) สรุปอัตโนมัติจาก transcript แล้วส่ง LINE ทันที
+  app.post('/api/calls/:id/auto-summarize', requireVoicebot, async (req, res) => {
+    res.json(await autoSummarizeAndPush(repo, line, config, req.params.id));
+  });
+
+  // ---------- MCP Server สำหรับ Voicebot Agent ----------
+  app.get('/api/mcp', requireVoicebot, (_req, res) => {
+    res.json({ name: 'nong-hinon-mcp', version: '0.1.0', tools: MCP_TOOLS });
+  });
+
+  app.post('/api/mcp', requireVoicebot, async (req, res) => {
+    const response = await handleMcpRequest(req.body, { repo, line, config });
+    if (response === null) return res.sendStatus(204);
+    res.json(response);
+  });
+
   // ---------- API สำหรับหน้าเว็บ (พนักงาน) ----------
   // ปุ่ม "ส่งใหม่" ในหน้าสถานะงาน
   app.post('/api/calls/:id/push', requireStaff, async (req, res) => {
@@ -98,6 +115,16 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
     const groupId = await repo.getSetting('line_group_id');
     const quota = line.configured ? await line.getQuota(groupId) : null;
     res.json({ tokenSet: line.configured, groupConnected: Boolean(groupId), quota });
+  });
+
+  // ทดสอบส่งข้อความเข้ากลุ่ม LINE (หน้า Settings)
+  app.post('/api/line/test-push', requireStaff, async (_req, res) => {
+    if (!line.configured) throw httpError(400, 'ยังไม่ได้ใส่ Channel access token ของ LINE');
+    const groupId = await repo.getSetting('line_group_id');
+    if (!groupId) throw httpError(400, 'ยังไม่ได้เชิญบอทเข้ากลุ่ม LINE (ยังไม่มี Group ID)');
+    const result = await line.pushText(groupId, 'ทดสอบการเชื่อมต่อ LINE จากระบบน้องหินอ่อน สำเร็จเรียบร้อยครับ');
+    if (!result.ok) throw httpError(502, result.error || 'ส่งข้อความทดสอบ LINE ไม่สำเร็จ');
+    res.json({ ok: true, groupId });
   });
 
   // ภาษาของสรุป และการใส่เบอร์โทรในสรุป

@@ -19,6 +19,9 @@ export function createSupabaseRepo(url, serviceKey) {
     createCall: (row) => one(db.from('calls').insert(row).select().single()),
     getCall: (id) => one(db.from('calls').select('*').eq('id', id).maybeSingle()),
     updateCall: (id, patch) => one(db.from('calls').update(patch).eq('id', id).select().single()),
+    listCallsByPhone: async (phone, limit = 5) => (await one(
+      db.from('calls').select('*').eq('caller_phone', phone).order('started_at', { ascending: false }).limit(limit)
+    )) || [],
     getSetting: async (key) => (await one(db.from('settings').select('value').eq('key', key).maybeSingle()))?.value ?? null,
     setSetting: (key, value) => one(db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
     // ตรวจ token ของพนักงานที่ล็อกอินจากหน้าเว็บ
@@ -44,6 +47,13 @@ export function createMemoryRepo(seed = {}) {
       const next = { ...calls.get(id), ...patch };
       calls.set(id, next);
       return { ...next };
+    },
+    async listCallsByPhone(phone, limit = 5) {
+      return Array.from(calls.values())
+        .filter((c) => c.caller_phone === phone)
+        .sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')))
+        .slice(0, limit)
+        .map((c) => ({ ...c }));
     },
     async getSetting(key) { return settings.has(key) ? settings.get(key) : null; },
     async setSetting(key, value) { settings.set(key, value); },
