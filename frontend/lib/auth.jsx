@@ -45,7 +45,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const enterDemo = useCallback(() => {
-    const demo = { id: 'demo', email: 'demo@heritage-overseas.com', user_metadata: { name: 'ทีมเดโม' } };
+    const demo = { id: 'demo', email: 'demo@heritage-overseas.com', user_metadata: { name: 'ฝ่ายขาย Heritage Overseas' } };
     try { sessionStorage.setItem(DEMO_KEY, JSON.stringify(demo)); } catch { /* ไม่มี storage ก็ใช้ต่อได้ */ }
     setUser(demo);
   }, []);

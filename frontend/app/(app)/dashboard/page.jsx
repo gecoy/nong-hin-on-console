@@ -1,16 +1,19 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useData } from '@/lib/store.jsx';
 import { displayName, useAuth } from '@/lib/auth.jsx';
 import { CustomerTag, StageBadge, StageTracker, StatCard, UsageRing } from '@/components/ui.jsx';
 import { BrandMark, Veins } from '@/components/Brand.jsx';
-import { AlertIcon, ClockIcon, KanbanIcon, PhoneIcon, RefreshIcon, UserCheckIcon, UserPlusIcon } from '@/components/Icons.jsx';
+import {
+  AlertIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, KanbanIcon, PhoneIcon,
+  RefreshIcon, SearchIcon, UserCheckIcon, UserPlusIcon,
+} from '@/components/Icons.jsx';
 import { formatPhone } from '@/lib/phone.js';
 import {
-  LINE_TEXT_LIMIT, MONTHLY_MINUTES, callerCompany, callerName, durationSec, formatDuration,
-  formatLongToday, formatTime, greeting, initialOf, isToday, needsFollowUp,
+  ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, callerCompany, callerName, durationSec, formatDate,
+  formatDuration, formatLongToday, formatTime, greeting, initialOf, isToday, needsFollowUp,
 } from '@/lib/format.js';
 
 const FILTERS = [
@@ -20,29 +23,139 @@ const FILTERS = [
   ['failed', 'ส่ง LINE ไม่สำเร็จ'],
 ];
 
+const STAGE_TEXT = {
+  received: 'กำลังถอดความ', transcribed: 'กำลังสรุป', summarized: 'รอส่ง LINE', sent: 'ส่ง LINE แล้ว', failed: 'ส่ง LINE ไม่สำเร็จ',
+};
+
+// ---------- เวลาทำการ (อ่านจากหน้าตั้งค่า ถ้ายังไม่เคยตั้ง ใช้ จ.–ศ. 9:00–17:00) ----------
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const DEFAULT_SCHEDULE = Object.fromEntries(DAY_KEYS.map((d, i) => [d, { on: i >= 1 && i <= 5, open: '09:00', close: '17:00' }]));
+const toMin = (hhmm) => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+
+function loadSchedule() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('nong-hinon-settings') || '{}');
+    return saved.schedule ? { ...DEFAULT_SCHEDULE, ...saved.schedule } : DEFAULT_SCHEDULE;
+  } catch {
+    return DEFAULT_SCHEDULE;
+  }
+}
+
+const BUCKETS = [
+  { key: 'office', label: 'ในเวลาทำการ', color: '#CFC8BC' },
+  { key: 'lunch', label: 'พักเที่ยง (12:00–13:00)', color: '#DDBB6E' },
+  { key: 'after', label: 'ก่อนเปิด / หลังเลิกงาน', color: '#B8913F' },
+  { key: 'holiday', label: 'วันหยุด', color: '#7E5B18' },
+];
+
+function bucketOf(iso, schedule) {
+  const d = new Date(iso);
+  const day = schedule[DAY_KEYS[d.getDay()]];
+  if (!day?.on) return 'holiday';
+  const m = d.getHours() * 60 + d.getMinutes();
+  if (m < toMin(day.open) || m >= toMin(day.close)) return 'after';
+  if (m >= 12 * 60 && m < 13 * 60) return 'lunch';
+  return 'office';
+}
+
+// ---------- ข้อความสรุปที่จะเด้งเข้ากลุ่ม LINE (รูปแบบเดียวกับ backend/src/lib/message.js) ----------
+function lineHeader(call, lang) {
+  const time = formatTime(call.started_at);
+  const phone = formatPhone(call.caller_phone);
+  if (lang === 'en') return `Call ${time} · ${call.customer_type === 'new' ? 'New customer' : 'Existing customer'} · ${phone}`;
+  return `สายเข้า ${time} · ${call.customer_type === 'new' ? 'ลูกค้าใหม่' : 'ลูกค้าเก่า'} · ${phone}`;
+}
+
+function summaryParts(call, view) {
+  const parts = [];
+  if ((view === 'both' || view === 'th') && call.summary) parts.push({ lang: 'th', text: call.summary });
+  if ((view === 'both' || view === 'en') && call.summary_en) parts.push({ lang: 'en', text: call.summary_en });
+  return parts;
+}
+
+// ---------- กฎห้ามแจ้งราคาในสาย: หาจังหวะที่ลูกค้าถามราคาแล้วบอทส่งต่อให้ฝ่ายขาย ----------
+const PRICE_ASK = /ราคา|เท่าไหร่|เท่าไร|ตารางเมตรละ|price|how much/i;
+const PRICE_DEFLECT = /ใบเสนอราคา|แจ้งราคา|ฝ่ายขาย|เซลส์|quotation/i;
+
+function priceGuardIndexes(transcript = []) {
+  const marked = new Set();
+  transcript.forEach((t, i) => {
+    if (t.role !== 'customer' || !PRICE_ASK.test(t.text)) return;
+    const reply = transcript.findIndex((r, j) => j > i && r.role === 'bot');
+    if (reply > -1 && PRICE_DEFLECT.test(transcript[reply].text)) marked.add(reply);
+  });
+  return marked;
+}
+
+// ---------- CSV ----------
+const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
+function downloadCsv(filename, rows) {
+  const csv = '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ชื่อทีม/ฝ่าย ไม่ต้องมีคำว่า "คุณ" นำหน้า
+function greetingLine(name) {
+  return /^(ฝ่ายขาย|ทีม)/.test(name) ? `${greeting()} · ${name}` : `${greeting()} คุณ${name}`;
+}
+
 export default function Dashboard() {
   const { calls, customers, loading, error, retryPush } = useData();
   const { user } = useAuth();
   const [selectedId, setSelectedId] = useState(null);
   const [range, setRange] = useState('today');
   const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE);
+
+  useEffect(() => { setSchedule(loadSchedule()); }, []);
 
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const todayCalls = useMemo(() => calls.filter((c) => isToday(c.started_at)), [calls]);
   const base = range === 'today' ? todayCalls : calls;
 
-  const counts = useMemo(() => ({
-    all: base.length,
-    new: base.filter((c) => c.customer_type === 'new').length,
-    existing: base.filter((c) => c.customer_type === 'existing').length,
-    failed: base.filter(needsFollowUp).length,
-  }), [base]);
+  // ค้นหาจาก ชื่อ บริษัท เบอร์ หัวข้อ และคำในบทสรุป (ไทย/อังกฤษ)
+  const searched = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return base;
+    const qDigits = q.replace(/\D/g, '');
+    return base.filter((c) => {
+      const cust = customerById.get(c.customer_id);
+      const text = [callerName(c, cust), callerCompany(c, cust), c.topic, c.summary, c.summary_en].join(' ').toLowerCase();
+      const phoneDigits = formatPhone(c.caller_phone).replace(/\D/g, '');
+      return text.includes(q) || (qDigits.length >= 3 && phoneDigits.includes(qDigits));
+    });
+  }, [base, query, customerById]);
 
-  const list = useMemo(() => base.filter((c) => {
+  const counts = useMemo(() => ({
+    all: searched.length,
+    new: searched.filter((c) => c.customer_type === 'new').length,
+    existing: searched.filter((c) => c.customer_type === 'existing').length,
+    failed: searched.filter(needsFollowUp).length,
+  }), [searched]);
+
+  const list = useMemo(() => searched.filter((c) => {
     if (filter === 'failed') return needsFollowUp(c);
     if (filter === 'all') return true;
     return c.customer_type === filter;
-  }), [base, filter]);
+  }), [searched, filter]);
 
   const stats = useMemo(() => {
     const totalSec = todayCalls.reduce((s, c) => s + durationSec(c), 0);
@@ -60,6 +173,28 @@ export default function Dashboard() {
     };
   }, [todayCalls, calls]);
 
+  const hours = useMemo(() => {
+    const count = Object.fromEntries(BUCKETS.map((b) => [b.key, 0]));
+    for (const c of calls) count[bucketOf(c.started_at, schedule)] += 1;
+    const total = calls.length;
+    const outside = total - count.office;
+    return { count, total, outside, max: Math.max(1, ...Object.values(count)) };
+  }, [calls, schedule]);
+
+  function exportCsv() {
+    const header = ['วันที่', 'เวลา', 'ชื่อ', 'บริษัท', 'เบอร์โทร', 'ประเภทลูกค้า', 'หัวข้อ', 'สถานะ', 'ระยะเวลา', 'สรุป (ไทย)', 'Summary (English)', 'สาเหตุส่ง LINE ไม่สำเร็จ'];
+    const rows = list.map((c) => {
+      const cust = customerById.get(c.customer_id);
+      return [
+        formatDate(c.started_at), formatTime(c.started_at), callerName(c, cust), callerCompany(c, cust),
+        formatPhone(c.caller_phone), c.customer_type === 'new' ? 'ลูกค้าใหม่' : 'ลูกค้าเก่า', c.topic || '',
+        STAGE_TEXT[c.stage] || c.stage, formatDuration(durationSec(c)), c.summary || '', c.summary_en || '', c.line_error || '',
+      ];
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`call-history-${stamp}.csv`, [header, ...rows]);
+  }
+
   const selected = list.find((c) => c.id === selectedId) || list[0];
 
   return (
@@ -67,7 +202,7 @@ export default function Dashboard() {
       <header className="page-header">
         <div className="page-title">
           <span className="eyebrow">{formatLongToday()}</span>
-          <h1>{greeting()} คุณ{displayName(user)}</h1>
+          <h1>{greetingLine(displayName(user))}</h1>
         </div>
         <div className="actions">
           <Link href="/pipeline" className="btn btn-outline"><KanbanIcon />ดูสถานะงาน</Link>
@@ -107,14 +242,31 @@ export default function Dashboard() {
         <StatCard label="ส่ง LINE ไม่สำเร็จ" value={stats.failed} tone="fail" sub="ดูสาเหตุได้ที่สถานะงาน" icon={<AlertIcon />} />
       </section>
 
+      <HoursCard hours={hours} />
+
       <div className="split">
         <section className="card call-list" aria-label="รายการสาย">
           <div className="card-head">
             <h2>รายการสาย</h2>
             <div className="pills" role="group" aria-label="ช่วงเวลา">
               <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
-              <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
+              <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>ทั้งหมด</button>
             </div>
+          </div>
+          <div className="toolbar">
+            <label className="search" style={{ maxWidth: 'none' }}>
+              <SearchIcon />
+              <span className="sr-only">ค้นหาสาย</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ค้นหาชื่อ บริษัท เบอร์ หัวข้อ หรือคำในสรุป"
+              />
+            </label>
+            <button type="button" className="btn btn-outline" onClick={exportCsv} disabled={list.length === 0}>
+              <DownloadIcon />ดาวน์โหลดประวัติสาย (CSV)
+            </button>
           </div>
           <div className="toolbar">
             <div className="pills" role="group" aria-label="ตัวกรอง">
@@ -128,7 +280,7 @@ export default function Dashboard() {
           {loading ? (
             <p className="empty">กำลังโหลด…</p>
           ) : list.length === 0 ? (
-            <p className="empty">ไม่มีสายในหมวดนี้</p>
+            <p className="empty">{query ? `ไม่พบสายที่ตรงกับ "${query}"` : 'ไม่มีสายในหมวดนี้'}</p>
           ) : (
             <ul className="rows">
               {list.map((c) => {
@@ -150,7 +302,7 @@ export default function Dashboard() {
                         </span>
                       </span>
                       <span className="call-side">
-                        <span className="call-time">{formatTime(c.started_at)} น.</span>
+                        <span className="call-time">{isToday(c.started_at) ? '' : `${formatDate(c.started_at)} · `}{formatTime(c.started_at)} น.</span>
                         <StageBadge stage={c.stage} />
                       </span>
                     </button>
@@ -163,6 +315,7 @@ export default function Dashboard() {
 
         {selected && (
           <CallDetail
+            key={selected.id}
             call={selected}
             customer={customerById.get(selected.customer_id)}
             onRetry={() => retryPush(selected.id)}
@@ -173,8 +326,53 @@ export default function Dashboard() {
   );
 }
 
+// กราฟแท่ง: สายที่เข้ามาในเวลาทำการ เทียบกับนอกเวลา (พนักงานไม่ได้เฝ้าโทรศัพท์ตลอดเวลา)
+function HoursCard({ hours }) {
+  const pct = hours.total ? Math.round((hours.outside / hours.total) * 100) : 0;
+  return (
+    <section className="card" aria-labelledby="hours-title" style={{ padding: '20px 22px', display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
+      <div style={{ flex: '1 1 260px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+        <span className="section-label">ช่วงเวลาที่ลูกค้าโทรเข้า</span>
+        <h2 id="hours-title" style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.45 }}>
+          {hours.outside} จาก {hours.total} สาย ({pct}%) โทรเข้ามานอกเวลาทำการ
+        </h2>
+        <p className="hint">ช่วงที่พนักงานอาจไม่ได้อยู่ประจำโทรศัพท์ น้องหินอ่อนรับแทนและสรุปเข้า LINE ให้ทุกสาย · เวลาทำการตามหน้าตั้งค่า</p>
+      </div>
+      <div role="img" aria-label={BUCKETS.map((b) => `${b.label} ${hours.count[b.key]} สาย`).join(', ')} style={{ flex: '2 1 380px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+        {BUCKETS.map((b) => (
+          <div key={b.key} style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 170px) minmax(0, 1fr) 48px', alignItems: 'center', gap: 12, fontSize: 13 }}>
+            <span style={{ color: 'var(--ink-2)' }}>{b.label}</span>
+            <span style={{ height: 14, borderRadius: 999, background: 'var(--surface-2)', overflow: 'hidden', border: '1px solid var(--line-soft)' }}>
+              <span style={{ display: 'block', height: '100%', width: `${(hours.count[b.key] / hours.max) * 100}%`, background: b.color, borderRadius: 999 }} />
+            </span>
+            <span style={{ fontWeight: 600, textAlign: 'right' }}>{hours.count[b.key]} สาย</span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function CallDetail({ call, customer, onRetry }) {
-  const summaryLen = call.summary?.length || 0;
+  const hasTh = Boolean(call.summary);
+  const hasEn = Boolean(call.summary_en);
+  const [view, setView] = useState(hasTh && hasEn ? 'both' : hasEn ? 'en' : 'th');
+  const [showLine, setShowLine] = useState(false);
+  const [copied, setCopied] = useState('');
+
+  const parts = summaryParts(call, view);
+  const summaryText = parts.map((p) => p.text).join('\n\n');
+  const lineText = parts.map((p) => `${lineHeader(call, p.lang)}\n${p.text}`).join('\n\n');
+  const guarded = useMemo(() => priceGuardIndexes(call.transcript), [call.transcript]);
+  const tags = call.enquiry ? ENQUIRY_FIELDS.filter(([k]) => call.enquiry[k]) : [];
+
+  async function copy(text, which) {
+    if (await copyText(text)) {
+      setCopied(which);
+      setTimeout(() => setCopied(''), 1500);
+    }
+  }
+
   return (
     <aside className="card detail" aria-label="รายละเอียดสาย">
       <div className="detail-hero">
@@ -185,7 +383,7 @@ function CallDetail({ call, customer, onRetry }) {
           <div className="detail-meta">
             {callerCompany(call, customer) && <span>{callerCompany(call, customer)}</span>}
             <span><PhoneIcon width={14} height={14} />{formatPhone(call.caller_phone)}</span>
-            <span><ClockIcon width={14} height={14} />{formatTime(call.started_at)} น. · {formatDuration(durationSec(call))}</span>
+            <span><ClockIcon width={14} height={14} />{isToday(call.started_at) ? '' : `${formatDate(call.started_at)} · `}{formatTime(call.started_at)} น. · {formatDuration(durationSec(call))}</span>
           </div>
         </div>
         <CustomerTag type={call.customer_type} />
@@ -211,15 +409,60 @@ function CallDetail({ call, customer, onRetry }) {
             <span className="section-label">สรุปจากน้องหินอ่อน</span>
             {call.topic && <span className="chip">{call.topic}</span>}
           </div>
-          {call.summary ? (
+
+          {hasTh || hasEn ? (
             <>
-              <p className="summary">{call.summary}</p>
-              <span className="hint">{summaryLen.toLocaleString()} / {LINE_TEXT_LIMIT.toLocaleString()} ตัวอักษร (ข้อความ LINE ส่งได้สูงสุด 5,000 ตัวอักษร)</span>
+              <div className="segmented" role="group" aria-label="ภาษาของสรุป">
+                <button type="button" aria-pressed={view === 'both'} onClick={() => setView('both')} disabled={!hasTh || !hasEn}>2 ภาษา</button>
+                <button type="button" aria-pressed={view === 'th'} onClick={() => setView('th')} disabled={!hasTh}>TH</button>
+                <button type="button" aria-pressed={view === 'en'} onClick={() => setView('en')} disabled={!hasEn}>EN</button>
+              </div>
+
+              {parts.map((p) => (
+                <div key={p.lang} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {view === 'both' && <span className="hint" style={{ fontWeight: 600 }}>{p.lang === 'th' ? 'ภาษาไทย' : 'English'}</span>}
+                  <p className="summary" lang={p.lang}>{p.text}</p>
+                </div>
+              ))}
+              {view !== 'th' && !hasEn && <p className="hint">สายนี้ยังไม่มีสรุปภาษาอังกฤษ</p>}
+
+              <div className="quick-row">
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => copy(summaryText, 'summary')}>
+                  {copied === 'summary' ? <><CheckIcon width={16} height={16} />คัดลอกแล้ว</> : <><CopyIcon width={16} height={16} />คัดลอกข้อความสรุป</>}
+                </button>
+                <button type="button" className={'btn btn-sm ' + (showLine ? 'btn-dark' : 'btn-outline')} aria-pressed={showLine} onClick={() => setShowLine((v) => !v)}>
+                  ตัวอย่างข้อความเมื่อเด้งเข้ากลุ่ม LINE
+                </button>
+              </div>
+
+              {showLine && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="line-preview" aria-label="ตัวอย่างข้อความในกลุ่ม LINE">
+                    <div className="line-bubble">{lineText}</div>
+                  </div>
+                  <span className="hint" style={{ color: lineText.length > LINE_TEXT_LIMIT ? 'var(--danger)' : undefined }}>
+                    {lineText.length.toLocaleString()} / {LINE_TEXT_LIMIT.toLocaleString()} ตัวอักษร · ข้อความอิสระ ไม่ล็อกช่องตายตัว รองรับทุกเรื่องที่ลูกค้าโทรมา
+                  </span>
+                </div>
+              )}
             </>
           ) : (
             <p className="summary pending">กำลังสรุปบทสนทนา…</p>
           )}
         </div>
+
+        {tags.length > 0 && (
+          <div className="block">
+            <span className="section-label">ข้อมูลที่ลูกค้าให้ไว้</span>
+            <div className="quick-row">
+              {tags.map(([k, label]) => (
+                <span key={k} className="chip" style={{ whiteSpace: 'normal' }}>
+                  <span className="muted">{label}</span> {call.enquiry[k]}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
 
         {call.transcript?.length > 0 && (
           <div className="block">
@@ -229,6 +472,7 @@ function CallDetail({ call, customer, onRetry }) {
                 <div key={i} className={'bubble-wrap ' + (t.role === 'bot' ? 'bot' : 'customer')}>
                   <span className="bubble-who">{t.role === 'bot' ? 'น้องหินอ่อน' : 'ลูกค้า'}</span>
                   <span className="bubble">{t.text}</span>
+                  {guarded.has(i) && <PriceGuardBadge />}
                 </div>
               ))}
             </div>
@@ -241,5 +485,23 @@ function CallDetail({ call, customer, onRetry }) {
         <a className="btn btn-dark" href={`tel:${call.caller_phone}`}><PhoneIcon />โทรกลับลูกค้า</a>
       </div>
     </aside>
+  );
+}
+
+// ป้ายสีทอง: บอทไม่แจ้งราคาในสาย ส่งต่อให้ฝ่ายขายทำใบเสนอราคา
+function PriceGuardBadge() {
+  return (
+    <span
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 2, padding: '3px 10px', borderRadius: 999,
+        background: 'var(--gold-soft)', color: 'var(--gold-ink)', border: '1px solid #E6D3A6', fontSize: 12, fontWeight: 600,
+      }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />
+        <path d="M9 12l2 2 4-4" />
+      </svg>
+      ปฏิเสธแจ้งราคาในสายตามกติกา
+    </span>
   );
 }
