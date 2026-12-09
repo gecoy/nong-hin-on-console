@@ -75,7 +75,17 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
 
   // 1) วางสาย
   app.post('/api/calls', requireVoicebot, async (req, res) => {
-    res.status(201).json(await recordCall(repo, req.body || {}));
+    const b = req.body || {};
+    const hasPayload = Boolean(b.summary || b.summary_en || (Array.isArray(b.transcript) && b.transcript.length));
+    const call = await recordCall(repo, {
+      ...b,
+      caller_phone: b.caller_phone || (hasPayload ? '0990000000' : ''),
+      ended_at: b.ended_at || (hasPayload ? new Date().toISOString() : null),
+    });
+    if (Array.isArray(b.transcript) && b.transcript.length > 0) await saveTranscript(repo, call.id, b.transcript);
+    if (b.summary || b.summary_en) return res.status(201).json(await saveSummaryAndPush(repo, line, call.id, b));
+    if (Array.isArray(b.transcript) && b.transcript.length > 0) return res.status(201).json(await autoSummarizeAndPush(repo, line, config, call.id));
+    res.status(201).json(call);
   });
 
   // 2) ถอดความเสร็จ

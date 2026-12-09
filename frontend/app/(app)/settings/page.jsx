@@ -574,34 +574,6 @@ export default function SettingsPage() {
             </span>
           </div>
 
-          <label className="input-group">
-            Channel secret
-            <input
-              type="password"
-              autoComplete="off"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder="••••••••••••"
-            />
-          </label>
-          <label className="input-group">
-            Channel access token
-            <input
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="••••••••••••"
-            />
-          </label>
-          <label className="input-group">
-            Group ID (กลุ่ม LINE ที่จะรับสรุป)
-            <input value={form.groupId} onChange={set('groupId')} placeholder="Cxxxxxxxxxxxxxxxx" />
-            <span className="hint">
-              เชิญบอทเข้ากลุ่ม LINE ของทีมขาย ระบบจะจำ Group ID จาก Webhook อัตโนมัติโดยไม่ต้องหาเอง
-            </span>
-          </label>
-
           <div className="quota-box">
             <div className="quota-row">
               <span>
