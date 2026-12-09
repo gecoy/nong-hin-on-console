@@ -1,5 +1,6 @@
 import { normalizePhone } from './phone.js';
 import { buildSummaryText } from './message.js';
+import { summarizeTranscript } from './summarizer.js';
 
 // ขั้นตอนของแต่ละสาย: received → transcribed → summarized → sent | failed
 // ทุกฟังก์ชันรับ repo และ line client เข้ามา เพื่อทดสอบได้โดยไม่ต้องต่อของจริง
@@ -44,6 +45,17 @@ export async function saveSummaryAndPush(repo, line, id, body) {
   }
   await repo.updateCall(id, patch);
   return pushToLine(repo, line, id);
+}
+
+// 3.5) สรุปจาก transcript อัตโนมัติ แล้วส่งเข้า LINE ทันที
+export async function autoSummarizeAndPush(repo, line, config, id, { fetchImpl } = {}) {
+  const call = await mustExist(repo, id);
+  if (!Array.isArray(call.transcript) || call.transcript.length === 0) {
+    throw httpError(400, 'สายนี้ยังไม่มีบทสนทนา');
+  }
+  const customer = call.caller_phone ? await repo.findCustomerByPhone(call.caller_phone) : null;
+  const result = await summarizeTranscript(call.transcript, { customer, config, fetchImpl });
+  return saveSummaryAndPush(repo, line, id, result);
 }
 
 // 4) ส่งเข้า LINE (ใช้ทั้งตอนสรุปเสร็จ และปุ่ม "ส่งใหม่" ในหน้าสถานะงาน)

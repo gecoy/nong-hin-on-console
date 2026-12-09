@@ -7,6 +7,7 @@ import { buildSummaryText, truncate, LINE_TEXT_LIMIT } from '../src/lib/message.
 import { createMemoryRepo } from '../src/lib/repo.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/lib/config.js';
+import { summarizeTranscript } from '../src/lib/summarizer.js';
 
 const SECRET = 'test-secret';
 
@@ -154,5 +155,182 @@ test('API ของ voicebot ต้องมี x-api-key ที่ถูกต�
     assert.equal(r.status, 401);
     const missing = await req('PATCH', '/api/calls/nope/transcript', { transcript: [] });
     assert.equal(missing.status, 404);
+  } finally { server.close(); }
+});
+
+test('MCP tools/list คืนรายชื่อ Tool ครบ 3 ตัว และตรวจ x-api-key', async () => {
+  const { server, req } = await startApp();
+  try {
+    const unauthorized = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'x-api-key': 'wrong' });
+    assert.equal(unauthorized.status, 401);
+
+    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    const names = data.result.tools.map((t) => t.name);
+    assert.deepEqual(names, ['lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
+
+    const getRes = await req('GET', '/api/mcp');
+    assert.equal(getRes.status, 200);
+    const getData = await getRes.json();
+    assert.equal(getData.tools.length, 3);
+  } finally { server.close(); }
+});
+
+test('MCP tools/call lookup_customer เจอลูกค้าเก่า +66891111187', async () => {
+  const { server, req } = await startApp();
+  try {
+    const res = await req('POST', '/api/mcp', {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'lookup_customer', arguments: { phone: '089-111-1187' } },
+    });
+    assert.equal(res.status, 200);
+    const rpc = await res.json();
+    assert.equal(rpc.result.isError, false);
+    const payload = JSON.parse(rpc.result.content[0].text);
+    assert.equal(payload.known, true);
+    assert.equal(payload.phone, '+66891111187');
+    assert.equal(payload.customer.name, 'คุณธนพล');
+    assert.equal(payload.customer.company, 'หจก. ธนพลก่อสร้าง');
+  } finally { server.close(); }
+});
+
+test('MCP tools/call get_recent_calls_by_phone ดึงประวัติสายล่าสุดเรียงจากใหม่ไปเก่า', async () => {
+  const { server, req, repo } = await startApp();
+  try {
+    await repo.createCall({ caller_phone: '+66891111187', customer_type: 'existing', started_at: '2026-12-01T10:00:00Z', summary: 'สายเก่า' });
+    await repo.createCall({ caller_phone: '+66891111187', customer_type: 'existing', started_at: '2026-12-08T10:00:00Z', summary: 'สายล่าสุด' });
+
+    const res = await req('POST', '/api/mcp', {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'get_recent_calls_by_phone', arguments: { phone: '0891111187', limit: 5 } },
+    });
+    const rpc = await res.json();
+    const payload = JSON.parse(rpc.result.content[0].text);
+    assert.equal(payload.calls.length, 2);
+    assert.equal(payload.calls[0].summary, 'สายล่าสุด');
+    assert.equal(payload.calls[1].summary, 'สายเก่า');
+  } finally { server.close(); }
+});
+
+test('MCP tools/call submit_call_record สรุปอัตโนมัติและส่ง LINE สำเร็จ', async () => {
+  const { server, req, line } = await startApp();
+  try {
+    const res = await req('POST', '/api/mcp', {
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'submit_call_record',
+        arguments: {
+          caller_phone: '0891111187',
+          transcript: [
+            { role: 'bot', text: 'สวัสดีค่ะ น้องหินอ่อนรับสายค่ะ' },
+            { role: 'customer', text: 'ขอสั่งเพิ่มหินอ่อนคาราร่า 20 ตารางเมตรครับ' },
+          ],
+        },
+      },
+    });
+    assert.equal(res.status, 200);
+    const rpc = await res.json();
+    assert.equal(rpc.result.isError, false);
+    const call = JSON.parse(rpc.result.content[0].text);
+    assert.equal(call.stage, 'sent');
+    assert.equal(call.topic, 'สั่งซื้อเพิ่ม');
+    assert.equal(line.sent.length, 1);
+    assert.match(line.sent[0].text, /คาราร่า/);
+  } finally { server.close(); }
+});
+
+test('summarizeTranscript โหมด Fallback รองรับเคสสั่งหิน ขนส่ง และชำระเงิน แบบ Free-form 2 ภาษา', async () => {
+  const order = await summarizeTranscript([
+    { role: 'customer', text: 'อยากสั่งเพิ่มแกรนิตดำแอฟริกา 15 แผ่นครับ' },
+  ]);
+  assert.equal(order.topic, 'สั่งซื้อเพิ่ม');
+  assert.match(order.summary, /แกรนิตดำ/);
+  assert.match(order.summary_en, /Additional order/);
+
+  const shipping = await summarizeTranscript([
+    { role: 'customer', text: 'สอบถามคิวขนส่งของรอบวันศุกร์ครับ รถจะถึงกี่โมง' },
+  ]);
+  assert.equal(shipping.topic, 'การขนส่ง');
+  assert.match(shipping.summary, /การขนส่ง/);
+  assert.match(shipping.summary_en, /Delivery & shipping/);
+
+  const payment = await summarizeTranscript([
+    { role: 'customer', text: 'โอนเงินมัดจำเรียบร้อยแล้ว ขอใบเสร็จด้วยค่ะ' },
+  ]);
+  assert.equal(payment.topic, 'การชำระเงิน');
+  assert.match(payment.summary, /การชำระเงิน/);
+});
+
+test('summarizeTranscript โหมด Mock LLM (fetchImpl) แปลงผลลัพธ์ JSON ถูกต้อง', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            topic: 'นัดหมายเข้าโรงงาน',
+            summary: 'ลูกค้าขอนัดเข้าดูหินที่โรงงานสามพรานวันเสาร์ 10:00 น.',
+            summary_en: 'Customer scheduled a Sam Phran factory visit on Saturday at 10:00 AM.',
+            caller_name: 'คุณสมชาย',
+            caller_company: 'บ. สยามสโตน',
+          }),
+        },
+      }],
+    }), { status: 200 });
+  };
+
+  const res = await summarizeTranscript(
+    [{ role: 'customer', text: 'วันเสาร์ขอเข้าไปดูหินที่โรงงานสามพรานครับ' }],
+    { config: { llmApiKey: 'sk-test', llmApiUrl: 'https://mock.llm/v1/chat/completions', llmModel: 'gpt-4o-mini' }, fetchImpl },
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].auth, 'Bearer sk-test');
+  assert.equal(res.topic, 'นัดหมายเข้าโรงงาน');
+  assert.equal(res.caller_name, 'คุณสมชาย');
+  assert.match(res.summary, /สามพราน/);
+  assert.match(res.summary_en, /Sam Phran/);
+});
+
+test('POST /api/line/test-push ส่งข้อความทดสอบได้เมื่อมี Group ID และ error เมื่อไม่มี Group ID', async () => {
+  const app1 = await startApp({ settings: { line_group_id: 'Cgroup' } });
+  try {
+    const ok = await app1.req('POST', '/api/line/test-push');
+    assert.equal(ok.status, 200);
+    const data = await ok.json();
+    assert.equal(data.ok, true);
+    assert.equal(app1.line.sent.length, 1);
+    assert.equal(app1.line.sent[0].to, 'Cgroup');
+  } finally { app1.server.close(); }
+
+  const app2 = await startApp({ settings: {} });
+  try {
+    const fail = await app2.req('POST', '/api/line/test-push');
+    assert.equal(fail.status, 400);
+    const err = await fail.json();
+    assert.match(err.error, /Group ID/);
+  } finally { app2.server.close(); }
+});
+
+test('POST /api/calls/:id/auto-summarize สรุปจาก transcript และส่งเข้า LINE ทันที', async () => {
+  const { server, req, line } = await startApp();
+  try {
+    const created = await (await req('POST', '/api/calls', { caller_phone: '0812223344' })).json();
+    await req('PATCH', `/api/calls/${created.id}/transcript`, {
+      transcript: [{ role: 'customer', text: 'ขอเช็กคิวขนส่งหินอ่อนไปชลบุรีครับ' }],
+    });
+    const res = await req('POST', `/api/calls/${created.id}/auto-summarize`);
+    assert.equal(res.status, 200);
+    const updated = await res.json();
+    assert.equal(updated.stage, 'sent');
+    assert.equal(updated.topic, 'การขนส่ง');
+    assert.equal(line.sent.length, 1);
   } finally { server.close(); }
 });

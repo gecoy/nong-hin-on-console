@@ -8,5 +8,8 @@ export function loadConfig(env = process.env) {
     lineAccessToken: env.LINE_CHANNEL_ACCESS_TOKEN || '',
     voicebotApiKey: env.VOICEBOT_API_KEY || '',
     frontendOrigins: (env.FRONTEND_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean),
+    llmApiUrl: env.LLM_API_URL || 'https://api.openai.com/v1/chat/completions',
+    llmApiKey: env.LLM_API_KEY || '',
+    llmModel: env.LLM_MODEL || 'gpt-4o-mini',
   };
 }
