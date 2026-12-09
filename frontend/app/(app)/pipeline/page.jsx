@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
 import { CustomerTag, StageTracker } from '@/components/ui.jsx';
-import { AlertIcon, ChatIcon, RefreshIcon } from '@/components/Icons.jsx';
+import { AlertIcon, ChatIcon, CopyIcon, PhoneIcon, RefreshIcon } from '@/components/Icons.jsx';
 import { DEMO_LINE_QUOTA, callerName, formatDate, formatTime, initialOf, isToday } from '@/lib/format.js';
+import { BACKEND_URL, isDemoMode, supabase } from '@/lib/supabase.js';
 
 const COLUMNS = [
   { key: 'received', title: 'รับสายแล้ว', sub: 'กำลังถอดความ', tone: 'busy' },
@@ -14,13 +15,150 @@ const COLUMNS = [
   { key: 'failed', title: 'ส่ง LINE ไม่สำเร็จ', sub: 'ต้องตรวจสอบ', tone: 'fail' },
 ];
 
+const DEMO_NORMAL_QUOTA = {
+  ok: true,
+  limit: DEMO_LINE_QUOTA.limit,
+  used: 120,
+  groupMembers: DEMO_LINE_QUOTA.groupMembers,
+};
+
 export default function PipelinePage() {
   const { calls, customers, retryPush } = useData();
   const [range, setRange] = useState('today');
+  const [lineStatus, setLineStatus] = useState({ loading: true, data: null, error: '' });
+  const [refreshStatus, setRefreshStatus] = useState(0);
+  const [simulateQuotaFull, setSimulateQuotaFull] = useState(false);
+  const [simulatedCall, setSimulatedCall] = useState(null);
+  const [selectedCallId, setSelectedCallId] = useState(null);
+  const [notice, setNotice] = useState(null);
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
-  const list = range === 'today' ? calls.filter((c) => isToday(c.started_at)) : calls;
-  const q = DEMO_LINE_QUOTA;
-  const quotaLeft = Math.max(0, q.limit - q.used);
+  const list = useMemo(() => {
+    const allCalls = simulatedCall ? [simulatedCall, ...calls] : calls;
+    return range === 'today' ? allCalls.filter((c) => isToday(c.started_at)) : allCalls;
+  }, [calls, range, simulatedCall]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadLineStatus() {
+      setLineStatus({ loading: true, data: null, error: '' });
+      if (isDemoMode) {
+        setLineStatus({ loading: false, data: { tokenSet: true, groupConnected: true, quota: DEMO_NORMAL_QUOTA }, error: '' });
+        return;
+      }
+      if (!BACKEND_URL) {
+        setLineStatus({ loading: false, data: null, error: 'ยังไม่ได้ตั้งค่า NEXT_PUBLIC_BACKEND_URL' });
+        return;
+      }
+      try {
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw new Error(error.message);
+        const response = await fetch(`${BACKEND_URL}/api/line/status`, {
+          headers: { Authorization: `Bearer ${data.session?.access_token || ''}` },
+          cache: 'no-store',
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(body?.error || `โหลดสถานะ LINE ไม่สำเร็จ (HTTP ${response.status})`);
+        if (active) setLineStatus({ loading: false, data: body, error: '' });
+      } catch (error) {
+        if (active) setLineStatus({ loading: false, data: null, error: error.message || 'โหลดสถานะ LINE ไม่สำเร็จ' });
+      }
+    }
+    loadLineStatus();
+    return () => { active = false; };
+  }, [refreshStatus]);
+
+  const isSimulationRunning = simulatedCall && !['sent', 'failed'].includes(simulatedCall.stage);
+  useEffect(() => {
+    if (!isSimulationRunning) return undefined;
+    const timer = setTimeout(() => {
+      setSimulatedCall((current) => {
+        if (!current || current.id !== simulatedCall.id) return current;
+        if (current.stage === 'received') {
+          return {
+            ...current,
+            stage: 'transcribed',
+            transcript: [{ role: 'customer', text: 'สอบถามหินแกรนิตสำหรับโครงการใหม่ครับ' }],
+          };
+        }
+        if (current.stage === 'transcribed') {
+          return {
+            ...current,
+            stage: 'summarized',
+            summary: 'ลูกค้าสอบถามหินแกรนิตสำหรับโครงการใหม่ ขอให้ฝ่ายขายติดต่อกลับเพื่อแนะนำสินค้าและเสนอราคา',
+            summary_en: 'The caller asked about granite for a new project and requested a follow-up from Sales with product recommendations and a quote.',
+            transcript: [
+              { role: 'customer', text: 'สอบถามหินแกรนิตสำหรับโครงการใหม่ครับ' },
+              { role: 'bot', text: 'ได้ค่ะ ฝ่ายขายจะติดต่อกลับพร้อมแนะนำสินค้าและใบเสนอราคานะคะ' },
+            ],
+          };
+        }
+        if (current.stage === 'summarized' && simulateQuotaFull) {
+          return {
+            ...current,
+            stage: 'failed',
+            line_error: 'โควตาข้อความ LINE ของเดือนนี้หมดแล้ว ลูกค้าต้องเพิ่มโควตาหรือเปลี่ยนแพ็กเกจใน LINE Official Account',
+          };
+        }
+        return { ...current, stage: 'sent' };
+      });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [isSimulationRunning, simulatedCall?.id, simulatedCall?.stage, simulateQuotaFull]);
+
+  const liveQuota = lineStatus.data?.quota || (
+    lineStatus.data && ('limit' in lineStatus.data || 'used' in lineStatus.data || 'groupMembers' in lineStatus.data)
+      ? lineStatus.data
+      : null
+  );
+  const quota = simulateQuotaFull
+    ? { ok: true, limit: 300, used: 300, groupMembers: lineStatus.data?.quota?.groupMembers ?? DEMO_LINE_QUOTA.groupMembers }
+    : isDemoMode ? DEMO_NORMAL_QUOTA : liveQuota;
+  const q = quota?.ok === false ? null : quota;
+  const quotaLeft = q && q.limit !== null ? Math.max(0, q.limit - q.used) : null;
+  const quotaFull = Boolean(q && q.limit !== null && q.used >= q.limit);
+  const connected = lineStatus.data?.connected ?? lineStatus.data?.tokenSet;
+  const hasGroup = lineStatus.data?.hasGroup ?? lineStatus.data?.groupConnected;
+  const selectedCall = list.find((c) => c.id === selectedCallId);
+
+  function simulateIncomingCall() {
+    const now = new Date().toISOString();
+    setNotice(null);
+    setSimulatedCall({
+      id: `simulation-${Date.now()}`,
+      caller_name: 'คุณตัวอย่าง ลูกค้าทดลอง',
+      caller_phone: '+66819998877',
+      customer_id: null,
+      customer_type: 'new',
+      started_at: now,
+      ended_at: new Date(Date.now() + 96000).toISOString(),
+      stage: 'received',
+      topic: 'สายจำลอง',
+      summary: null,
+      line_error: null,
+      transcript: [],
+    });
+  }
+
+  async function copySummary(summary) {
+    try {
+      await navigator.clipboard.writeText(summary);
+      setNotice({ ok: true, text: 'คัดลอกสรุปแล้ว นำไปส่งใน LINE ได้เลย' });
+    } catch {
+      setNotice({ ok: false, text: 'คัดลอกไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ Clipboard ของเบราว์เซอร์' });
+    }
+  }
+
+  function retryCall(call) {
+    if (simulatedCall?.id === call.id) {
+      if (quotaFull) {
+        setNotice({ ok: false, text: 'โควตา LINE เต็มอยู่ ลูกค้าต้องเติมโควตาก่อนจึงจะส่งสรุปได้' });
+        return;
+      }
+      setSimulatedCall((current) => ({ ...current, stage: 'sent', line_error: null }));
+      return;
+    }
+    retryPush(call.id);
+  }
 
   return (
     <main className="main">
@@ -29,21 +167,63 @@ export default function PipelinePage() {
           <span className="eyebrow">รับสาย → ถอดความ → สรุป → ส่ง LINE</span>
           <h1>สถานะงาน</h1>
         </div>
-        <div className="pills" role="group" aria-label="ช่วงเวลา">
-          <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
-          <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
+        <div className="actions">
+          <div className="pills" role="group" aria-label="ช่วงเวลา">
+            <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
+            <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
+          </div>
+          <button type="button" className="btn btn-outline" onClick={simulateIncomingCall} disabled={Boolean(isSimulationRunning)}>
+            <PhoneIcon />{isSimulationRunning ? 'กำลังจำลองสาย…' : '+ จำลองสายเข้าสด'}
+          </button>
         </div>
       </header>
+
+      {notice && <div className={'alert ' + (notice.ok ? 'alert-ok' : '')} role="status">{notice.text}</div>}
 
       <section className={'card quota-card' + (quotaLeft === 0 ? ' empty-quota' : '')} aria-label="โควตาข้อความ LINE">
         <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
         <div className="quota-text">
-          <strong>โควตาข้อความ LINE ของลูกค้าเดือนนี้: ใช้ไป {q.used} จาก {q.limit} ข้อความ ({q.plan})</strong>
-          <p>ส่งสรุปเข้ากลุ่ม 1 ครั้ง LINE นับตามจำนวนสมาชิกในกลุ่ม กลุ่มนี้มี {q.groupMembers} คน จึงใช้ {q.groupMembers} ข้อความต่อ 1 สรุป
-            {quotaLeft === 0 ? ' · โควตาหมดแล้ว สรุปใหม่จะส่งไม่สำเร็จจนกว่าลูกค้าจะเพิ่มโควตาหรือเปลี่ยนแพ็กเกจ' : ` · ส่งได้อีกประมาณ ${Math.floor(quotaLeft / q.groupMembers)} สรุป`}
-          </p>
+          {lineStatus.loading ? <strong>กำลังโหลดสถานะโควตา LINE…</strong> : q ? (
+            <>
+              <strong>โควตาข้อความ LINE เดือนนี้: ใช้ไป {q.used} จาก {q.limit === null ? 'ไม่จำกัด' : q.limit} ข้อความ</strong>
+              <p>
+                {q.groupMembers
+                  ? `ส่งสรุปเข้ากลุ่ม 1 ครั้งใช้โควตาประมาณ ${q.groupMembers} ข้อความ (${q.groupMembers} คนในกลุ่ม)`
+                  : 'LINE ยังไม่แจ้งจำนวนสมาชิกในกลุ่ม กรุณาตรวจสอบสิทธิ์บอทในกลุ่ม'}
+                {quotaLeft === 0
+                  ? ' · โควตาหมดแล้ว ลูกค้าต้องเพิ่มโควตาหรือเปลี่ยนแพ็กเกจใน LINE Official Account'
+                  : quotaLeft !== null && q.groupMembers
+                    ? ` · ส่งได้อีกประมาณ ${Math.floor(quotaLeft / q.groupMembers)} สรุป`
+                    : ''}
+              </p>
+            </>
+          ) : (
+            <strong>ยังไม่มีข้อมูลโควตา LINE</strong>
+          )}
+          {!isDemoMode && lineStatus.data && (
+            <p>
+              LINE {connected === undefined ? 'ไม่ทราบสถานะการเชื่อมต่อ' : connected ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}
+              {' · '}
+              กลุ่ม {hasGroup === undefined ? 'ไม่ทราบสถานะ' : hasGroup ? 'เชื่อมต่อแล้ว' : 'ยังไม่ได้เชื่อมต่อ'}
+            </p>
+          )}
+          {lineStatus.error && <p className="text-fail">{lineStatus.error}</p>}
+          {quota?.ok === false && <p className="text-fail">{quota.error || 'ดึงข้อมูลโควตาจาก LINE ไม่สำเร็จ'}</p>}
+          <p>หาก LINE ปฏิเสธการส่งเพราะโควตาหมด เป็นโควตาบัญชีของลูกค้า ไม่ใช่ความผิดพลาดของระบบเรา</p>
         </div>
-        <span className="hint">ตัวเลขตัวอย่าง</span>
+        <span className="hint">
+          {simulateQuotaFull ? 'โหมดจำลอง' : isDemoMode ? 'ตัวเลขตัวอย่าง' : lineStatus.data ? 'ข้อมูลจาก LINE' : ''}
+          {!isDemoMode && <button type="button" className="link-btn" onClick={() => setRefreshStatus((v) => v + 1)}>รีเฟรช</button>}
+        </span>
+        {isDemoMode && (
+          <div className="switch-row">
+            <span>{simulateQuotaFull ? 'สาธิต: โควตาเต็ม (300/300)' : 'สาธิต: โควตาปกติ (120/300)'}</span>
+            <label className="switch">
+              <input type="checkbox" checked={simulateQuotaFull} onChange={(e) => setSimulateQuotaFull(e.target.checked)} aria-label="สลับการสาธิตระหว่างโควตาปกติกับโควตาเต็ม" />
+              <span />
+            </label>
+          </div>
+        )}
       </section>
 
       <div className="kanban" role="list">
@@ -64,7 +244,20 @@ export default function PipelinePage() {
                   const cust = customerById.get(c.customer_id);
                   const name = callerName(c, cust);
                   return (
-                    <article key={c.id} className="kanban-card">
+                    <article
+                      key={c.id}
+                      className="kanban-card"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`ดูรายละเอียดสายของ ${name}`}
+                      onClick={() => setSelectedCallId(c.id)}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault();
+                          setSelectedCallId(c.id);
+                        }
+                      }}
+                    >
                       <div className="kanban-card-head">
                         <span className={'avatar avatar-sm ' + (c.customer_type === 'new' ? 'avatar-new' : 'avatar-old')} aria-hidden="true">{initialOf(name)}</span>
                         <div className="kanban-card-title">
@@ -77,14 +270,20 @@ export default function PipelinePage() {
                         {c.topic && <span className="chip">{c.topic}</span>}
                       </div>
                       {c.summary && <p className="kanban-summary">{c.summary}</p>}
+                      {c.stage === 'failed' && c.summary && (
+                        <button type="button" className="btn btn-outline btn-sm" onClick={(e) => { e.stopPropagation(); copySummary(c.summary); }}>
+                          <CopyIcon width={16} height={16} />คัดลอกสรุปส่ง LINE เอง
+                        </button>
+                      )}
                       <StageTracker stage={c.stage} />
                       {c.stage === 'failed' && (
                         <div className="kanban-fail">
                           <p><AlertIcon width={14} height={14} /> {c.line_error}</p>
                           <p className="muted small">รับสาย ถอดความ และสรุปเสร็จแล้ว ปัญหาอยู่ที่บัญชี LINE ของลูกค้า</p>
-                          <button type="button" className="btn btn-outline btn-sm" onClick={() => retryPush(c.id)}><RefreshIcon width={16} height={16} />ส่งใหม่</button>
+                          <button type="button" className="btn btn-outline btn-sm" onClick={(e) => { e.stopPropagation(); retryCall(c); }}><RefreshIcon width={16} height={16} />ส่งใหม่</button>
                         </div>
                       )}
+                      <button type="button" className="link-btn" onClick={() => setSelectedCallId(c.id)}>ดูสรุปและบทสนทนา</button>
                     </article>
                   );
                 })}
@@ -93,6 +292,62 @@ export default function PipelinePage() {
           );
         })}
       </div>
+
+      {selectedCall && (
+        <CallModal
+          call={selectedCall}
+          customer={customerById.get(selectedCall.customer_id)}
+          onClose={() => setSelectedCallId(null)}
+          onCopy={() => copySummary(selectedCall.summary)}
+        />
+      )}
     </main>
+  );
+}
+
+function CallModal({ call, customer, onClose, onCopy }) {
+  const name = callerName(call, customer);
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section className="modal card" style={{ maxWidth: 720, maxHeight: '90vh', overflowY: 'auto' }} role="dialog" aria-modal="true" aria-labelledby="call-modal-title" onClick={(e) => e.stopPropagation()}>
+        <header className="drawer-head">
+          <div>
+            <span className="eyebrow">รายละเอียดสาย · {formatTime(call.started_at)} น.</span>
+            <h2 id="call-modal-title">{name}</h2>
+          </div>
+          <button type="button" className="icon-btn" aria-label="ปิดรายละเอียดสาย" onClick={onClose}>×</button>
+        </header>
+        <div className="drawer-body">
+          <div className="kanban-tags"><CustomerTag type={call.customer_type} /><span className="chip">{call.topic || 'ไม่ระบุหัวข้อ'}</span></div>
+          {call.summary ? (
+            <>
+              <div className="block">
+                <span className="section-label">สรุปภาษาไทย</span>
+                <p className="summary">{call.summary}</p>
+              </div>
+              {call.summary_en && (
+                <div className="block">
+                  <span className="section-label">Summary in English</span>
+                  <p className="summary">{call.summary_en}</p>
+                </div>
+              )}
+            </>
+          ) : <p className="summary pending">กำลังสรุปบทสนทนา…</p>}
+          <div className="block">
+            <span className="section-label">บทสนทนาถอดเสียง</span>
+            {call.transcript?.length ? (
+              <div className="transcript">
+                {call.transcript.map((line, index) => (
+                  <p key={`${call.id}-${index}`}><strong>{line.role === 'bot' ? 'น้องหินอ่อน' : 'ลูกค้า'}:</strong> {line.text}</p>
+                ))}
+              </div>
+            ) : <p className="muted small">ยังไม่มีบทสนทนาถอดเสียง</p>}
+          </div>
+          {call.stage === 'failed' && call.summary && (
+            <button type="button" className="btn btn-outline" onClick={onCopy}><CopyIcon />คัดลอกสรุปส่ง LINE เอง</button>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

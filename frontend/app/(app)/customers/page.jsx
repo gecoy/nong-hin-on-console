@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
 import { parseCustomersCsv } from '@/lib/csv.js';
 import { formatPhone, normalizePhone } from '@/lib/phone.js';
 import { callerName, formatDate, formatTime, durationSec, formatDuration } from '@/lib/format.js';
-import { DownloadIcon, EditIcon, PhoneIcon, SearchIcon, TrashIcon, UploadIcon, UserPlusIcon, XIcon } from '@/components/Icons.jsx';
+import { CopyIcon, DownloadIcon, EditIcon, PhoneIcon, SearchIcon, TrashIcon, UploadIcon, UserPlusIcon, XIcon } from '@/components/Icons.jsx';
 import { StageBadge } from '@/components/ui.jsx';
+import { isDemoMode, supabase } from '@/lib/supabase.js';
 
 // ไฟล์ตัวอย่างสำหรับกรอกรายชื่อลูกค้า (มี BOM ให้ Excel อ่านภาษาไทยถูก)
 function downloadTemplate() {
@@ -25,6 +26,22 @@ function downloadTemplate() {
   URL.revokeObjectURL(url);
 }
 
+function downloadCustomersCsv(list) {
+  const escape = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+  const csv = '\uFEFF' + [
+    ['ชื่อ', 'บริษัท', 'เบอร์โทร', 'หมายเหตุ'].map(escape).join(','),
+    ...list.map((c) => [c.name, c.company, formatPhone(c.phone), c.note].map(escape).join(',')),
+  ].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'customers.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export default function Customers() {
   const { customers, calls, upsertCustomers, deleteCustomer, loading } = useData();
   const [query, setQuery] = useState('');
@@ -33,6 +50,7 @@ export default function Customers() {
   const [message, setMessage] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [viewingId, setViewingId] = useState(null);
+  const [callerPhone, setCallerPhone] = useState('');
   const fileRef = useRef(null);
 
   const callStats = useMemo(() => {
@@ -60,6 +78,13 @@ export default function Customers() {
       );
     });
   }, [customers, query, onlyCalled, callStats]);
+
+  const normalizedCallerPhone = normalizePhone(callerPhone);
+  const callerPhoneDigits = normalizedCallerPhone.replace(/\D/g, '').length;
+  const callerPhoneComplete = callerPhoneDigits === 10 || callerPhoneDigits === 11;
+  const matchedCaller = callerPhoneComplete
+    ? customers.find((c) => normalizePhone(c.phone) === normalizedCallerPhone)
+    : null;
 
   async function handleFile(file) {
     if (!file) return;
@@ -92,9 +117,51 @@ export default function Customers() {
         </div>
         <div className="actions">
           <button type="button" className="btn btn-outline" onClick={downloadTemplate}><DownloadIcon />ดาวน์โหลด Template</button>
+          <button type="button" className="btn btn-outline" onClick={() => downloadCustomersCsv(rows)} disabled={rows.length === 0}>
+            <DownloadIcon />ส่งออก CSV ({rows.length})
+          </button>
           <button type="button" className="btn btn-dark" onClick={() => setEditing({})}><UserPlusIcon />เพิ่มลูกค้า</button>
         </div>
       </header>
+
+      <details className="card settings-card">
+        <summary><strong>ทดสอบการจำเบอร์ลูกค้าเก่าของบอท (Caller ID Lookup Simulator)</strong></summary>
+        <p className="muted small">จำลองการเช็กเบอร์ก่อนรับสาย ระบบจะทักลูกค้าเก่าด้วยชื่อ หรือขอข้อมูลเมื่อตรวจไม่พบ</p>
+        <label className="input-group">
+          เบอร์โทรเข้า
+          <input
+            type="tel"
+            inputMode="tel"
+            value={callerPhone}
+            onChange={(e) => setCallerPhone(e.target.value)}
+            placeholder="กรอกเบอร์โทร หรือเลือกตัวอย่าง"
+          />
+        </label>
+        <label className="input-group">
+          เลือกเบอร์ตัวอย่างจากรายชื่อลูกค้า
+          <select value="" onChange={(e) => e.target.value && setCallerPhone(e.target.value)}>
+            <option value="">เลือกเบอร์ตัวอย่าง</option>
+            {customers.map((c) => <option key={c.id} value={formatPhone(c.phone)}>{c.name} · {formatPhone(c.phone)}</option>)}
+          </select>
+        </label>
+        <div className="quota-box" aria-live="polite">
+          {!callerPhone.trim() ? (
+            <span className="muted">กรอกหรือเลือกเบอร์เพื่อเริ่มทดสอบ</span>
+          ) : !callerPhoneComplete ? (
+            <span className="muted">กรุณากรอกเบอร์โทรให้ครบก่อนตรวจสอบ</span>
+          ) : matchedCaller ? (
+            <>
+              <strong>พบลูกค้าเก่า: {matchedCaller.name}{matchedCaller.company ? ` · ${matchedCaller.company}` : ''}</strong>
+              <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ{matchedCaller.name.startsWith('คุณ') ? '' : ` คุณ${matchedCaller.name}`} Heritage Overseas ยินดีให้บริการค่ะ”</p>
+            </>
+          ) : (
+            <>
+              <strong>ไม่พบเบอร์นี้ในรายชื่อลูกค้า · ลูกค้าใหม่</strong>
+              <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ Heritage Overseas ยินดีให้บริการค่ะ ขอทราบชื่อและเบอร์ติดต่อกลับได้ไหมคะ”</p>
+            </>
+          )}
+        </div>
+      </details>
 
       <div className="split">
         <div
@@ -194,6 +261,22 @@ export default function Customers() {
           }}
         />
       )}
+
+      <section className="card settings-card" aria-labelledby="outbound-title">
+        <div className="settings-head">
+          <span className="settings-icon"><PhoneIcon width={22} height={22} /></span>
+          <div>
+            <span className="eyebrow">Phase 2 · เฉพาะรายชื่อลูกค้าเก่าในตารางนี้เท่านั้น</span>
+            <h2 id="outbound-title">ระบบโทรออกแจ้งเตือนลูกค้าเก่า (Outbound Reminder)</h2>
+            <p>ต่อยอดฐานข้อมูลลูกค้าเก่าเพื่อแจ้งคิวส่งหินหรือเตือนรอบสั่งซื้อในอนาคต</p>
+          </div>
+        </div>
+        <div className="quota-box">
+          <strong>ตัวอย่างการแจ้งเตือน</strong>
+          <p>“สวัสดีค่ะคุณลูกค้า ขอแจ้งเตือนคิวจัดส่งหินของท่าน และยืนยันกำหนดการกับฝ่ายขายค่ะ”</p>
+          <span className="hint">พรีวิว Phase 2 เท่านั้น · ยังไม่มีการโทรออกจริง</span>
+        </div>
+      </section>
     </main>
   );
 }
@@ -242,8 +325,56 @@ function CustomerForm({ initial, onCancel, onSave }) {
 }
 
 function CustomerDrawer({ customer, calls, onClose, onEdit }) {
-  const sorted = [...calls].sort((a, b) => b.started_at.localeCompare(a.started_at));
-  const totalMin = Math.round(calls.reduce((s, c) => s + durationSec(c), 0) / 60);
+  const [remoteCalls, setRemoteCalls] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setRemoteCalls([]);
+    setHistoryError('');
+    if (isDemoMode) return () => { active = false; };
+    if (!supabase) {
+      setHistoryError('ยังไม่ได้ตั้งค่าฐานข้อมูล Supabase');
+      return () => { active = false; };
+    }
+
+    async function loadHistory() {
+      setHistoryLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('calls')
+          .select('*')
+          .eq('customer_id', customer.id)
+          .order('started_at', { ascending: false });
+        if (error) throw new Error(error.message);
+        if (active) setRemoteCalls(data || []);
+      } catch (error) {
+        if (active) setHistoryError(error.message || 'โหลดประวัติการโทรไม่สำเร็จ');
+      } finally {
+        if (active) setHistoryLoading(false);
+      }
+    }
+    loadHistory();
+    return () => { active = false; };
+  }, [customer.id]);
+
+  const allCalls = useMemo(() => {
+    const byId = new Map([...remoteCalls, ...calls].map((call) => [call.id, call]));
+    return [...byId.values()].sort((a, b) => b.started_at.localeCompare(a.started_at));
+  }, [calls, remoteCalls]);
+  const totalSec = allCalls.reduce((s, c) => s + durationSec(c), 0);
+
+  async function copyPhone() {
+    try {
+      await navigator.clipboard.writeText(formatPhone(customer.phone));
+      setCopyStatus('คัดลอกเบอร์โทรแล้ว');
+    } catch {
+      setCopyStatus('คัดลอกไม่สำเร็จ กรุณาตรวจสอบสิทธิ์ Clipboard ของเบราว์เซอร์');
+    }
+  }
+
   return (
     <div className="drawer-backdrop" onClick={onClose}>
       <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" onClick={(e) => e.stopPropagation()}>
@@ -260,19 +391,26 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
 
         <div className="drawer-body">
           <div className="drawer-facts">
-            <div><span>เบอร์โทร</span><strong className="num">{formatPhone(customer.phone)}</strong></div>
-            <div><span>สายทั้งหมด</span><strong>{calls.length} สาย</strong></div>
-            <div><span>เวลาคุยรวม</span><strong>{totalMin} นาที</strong></div>
+            <div>
+              <span>เบอร์โทร</span>
+              <strong className="num">{formatPhone(customer.phone)}</strong>
+              <button type="button" className="link-btn" onClick={copyPhone}><CopyIcon width={16} height={16} />คัดลอกเบอร์โทร</button>
+            </div>
+            <div><span>สายทั้งหมด</span><strong>{allCalls.length} สาย</strong></div>
+            <div><span>เวลาคุยรวม</span><strong>{formatDuration(totalSec)}</strong></div>
             <div><span>เพิ่มเข้าระบบ</span><strong>{formatDate(customer.created_at)}</strong></div>
           </div>
+          {copyStatus && <p className="muted small" role="status">{copyStatus}</p>}
           {customer.note && <p className="summary">{customer.note}</p>}
 
           <span className="section-label">ประวัติการโทร</span>
-          {sorted.length === 0 ? (
+          {historyError && <p className="form-error" role="alert">{historyError}</p>}
+          {historyLoading && <p className="empty">กำลังโหลดประวัติการโทรทั้งหมด…</p>}
+          {!historyLoading && allCalls.length === 0 ? (
             <p className="empty">ยังไม่เคยโทรเข้ามา</p>
           ) : (
             <ol className="history">
-              {sorted.map((c) => (
+              {allCalls.map((c) => (
                 <li key={c.id} className="history-item">
                   <div className="history-head">
                     <strong>{formatDate(c.started_at)} · {formatTime(c.started_at)} น.</strong>
@@ -283,6 +421,7 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
                     <StageBadge stage={c.stage} />
                   </div>
                   <p>{c.summary || 'กำลังสรุปบทสนทนา…'}</p>
+                  {c.summary_en && <p lang="en"><strong>สรุปภาษาอังกฤษ:</strong> {c.summary_en}</p>}
                 </li>
               ))}
             </ol>
