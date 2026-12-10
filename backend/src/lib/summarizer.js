@@ -5,9 +5,14 @@ const TOPIC_RULES = [
     pattern: /สามพราน|โรงงาน|เข้าดู|เข้าไปดู|นัดหมาย|นัดเข้า|เยี่ยมชม|visit|factory|appointment/i,
   },
   {
-    topic: 'การขนส่ง',
-    enLabel: 'Delivery & shipping',
-    pattern: /ขนส่ง|ส่งของ|คิวส่ง|จัดส่ง|รถส่ง|ถึงเมื่อ|วันส่ง|delivery|shipping|ship|truck/i,
+    topic: 'สั่งซื้อเพิ่ม',
+    enLabel: 'Additional order',
+    pattern: /สั่งเพิ่ม|เอาเพิ่ม|เพิ่มอีก|สั่งซื้อเพิ่ม|reorder|order more|additional/i,
+  },
+  {
+    topic: 'สอบถามสินค้า',
+    enLabel: 'Product inquiry',
+    pattern: /สนใจ.{0,30}(?:หิน|แกรนิต|granite|marble)|ขอซื้อ|สั่งซื้อ|แผ่นละเท่าไหร่|ราคาต่อแผ่น|price per (?:slab|tile)/i,
   },
   {
     topic: 'การชำระเงิน',
@@ -15,9 +20,9 @@ const TOPIC_RULES = [
     pattern: /ชำระ|จ่ายเงิน|โอนเงิน|โอน|มัดจำ|ใบเสร็จ|บิล|เครดิต|payment|pay|transfer|deposit|invoice/i,
   },
   {
-    topic: 'สั่งซื้อเพิ่ม',
-    enLabel: 'Additional order',
-    pattern: /สั่งเพิ่ม|เอาเพิ่ม|เพิ่มอีก|สั่งซื้อเพิ่ม|reorder|order more|additional/i,
+    topic: 'การขนส่ง',
+    enLabel: 'Delivery & shipping',
+    pattern: /ขนส่ง|ส่งของ|คิวส่ง|จัดส่ง|รถส่ง|ถึงเมื่อ|วันส่ง|delivery|shipping|ship|truck/i,
   },
 ];
 
@@ -52,9 +57,9 @@ function buildFallbackSummary(transcript, customer, enquiry) {
     .filter((t) => t && typeof t.text === 'string' && t.text.trim())
     .map((t) => t.text.trim());
 
-  const combinedText = allLines.join(' ');
-  const { topic, enLabel } = detectTopic(combinedText);
-  const keyPoints = (customerLines.length > 0 ? customerLines : allLines).slice(0, 4);
+  const spokenDetails = customerLines.length > 0 ? customerLines : allLines;
+  const { topic, enLabel } = detectTopic(spokenDetails.join(' '));
+  const keyPoints = spokenDetails.slice(0, 4);
   const joinedPoints = keyPoints.join(' / ') || 'ไม่มีรายละเอียดเพิ่มเติมจากบทสนทนา';
 
   const callerLabel = customer?.name
@@ -83,7 +88,7 @@ function buildFallbackSummary(transcript, customer, enquiry) {
   const summaryEn = [
     `Topic: ${enLabel} (${topic})`,
     `Caller${customer?.name ? ` ${callerLabel}` : ''} contacted regarding ${enLabel.toLowerCase()}.`,
-    `Key points: ${joinedPoints}`,
+    `Caller excerpts (original language): ${joinedPoints}`,
     ...(productDetailsEn ? [productDetailsEn] : []),
   ].join('\n');
 

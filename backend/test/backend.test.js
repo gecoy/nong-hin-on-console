@@ -388,6 +388,17 @@ test('summarizeTranscript โหมด Fallback รองรับเคสส�
   assert.match(payment.summary, /การชำระเงิน/);
 });
 
+test('สรุปสายถามราคาหินไม่จัดเป็นการขนส่งเพราะบอทถามสถานที่จัดส่ง', async () => {
+  const summary = await summarizeTranscript([
+    { role: 'customer', text: 'เอ่อ Granite ดำ 20 แผ่น แผ่นละเท่าไหร่ครับ' },
+    { role: 'bot', text: 'ขอรายละเอียดส่งฝ่ายขายค่ะ สถานที่จัดส่งอยู่ที่ไหนคะ' },
+    { role: 'customer', text: 'จัดส่งที่บางนาครับ' },
+  ]);
+  assert.equal(summary.topic, 'สอบถามสินค้า');
+  assert.match(summary.summary, /20 แผ่น/);
+  assert.match(summary.summary_en, /Caller excerpts \(original language\)/);
+});
+
 test('summarizeTranscript โหมด Mock LLM (fetchImpl) แปลงผลลัพธ์ JSON ถูกต้อง', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
