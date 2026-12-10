@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
 import { parseCustomersCsv } from '@/lib/csv.js';
 import { formatPhone, normalizePhone } from '@/lib/phone.js';
-import { callerName, formatDate, formatTime, durationSec, formatDuration } from '@/lib/format.js';
+import { formatDate, formatTime, durationSec, formatDuration } from '@/lib/format.js';
 import { CopyIcon, DownloadIcon, EditIcon, PhoneIcon, SearchIcon, TrashIcon, UploadIcon, UserPlusIcon, XIcon } from '@/components/Icons.jsx';
 import { StageBadge } from '@/components/ui.jsx';
 import { isDemoMode, supabase } from '@/lib/supabase.js';
@@ -48,7 +48,7 @@ export default function Customers() {
   const [onlyCalled, setOnlyCalled] = useState(false);
   const [editing, setEditing] = useState(null); // null | {} (ใหม่) | customer
   const [message, setMessage] = useState(null);
-  const [dragOver, setDragOver] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [viewingId, setViewingId] = useState(null);
   const [callerPhone, setCallerPhone] = useState('');
   const fileRef = useRef(null);
@@ -85,9 +85,11 @@ export default function Customers() {
   const matchedCaller = callerPhoneComplete
     ? customers.find((c) => normalizePhone(c.phone) === normalizedCallerPhone)
     : null;
+  const viewingCustomer = customers.find((customer) => customer.id === viewingId);
 
   async function handleFile(file) {
-    if (!file) return;
+    if (!file || importing) return;
+    setImporting(true);
     try {
       const text = await file.text();
       const { customers: list, skipped } = parseCustomersCsv(text);
@@ -96,6 +98,8 @@ export default function Customers() {
       setMessage({ ok: true, text: `นำเข้า ${list.length} ราย` + (skipped ? ` · ข้าม ${skipped} แถวที่ไม่มีชื่อหรือเบอร์` : '') });
     } catch (e) {
       setMessage({ ok: false, text: e.message });
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -117,73 +121,64 @@ export default function Customers() {
         </div>
         <div className="actions">
           <button type="button" className="btn btn-outline" onClick={downloadTemplate}><DownloadIcon />ดาวน์โหลด Template</button>
+          <button type="button" className="btn btn-outline" onClick={() => fileRef.current?.click()} disabled={importing}>
+            <UploadIcon />{importing ? 'กำลังนำเข้า…' : 'นำเข้า CSV'}
+          </button>
           <button type="button" className="btn btn-outline" onClick={() => downloadCustomersCsv(rows)} disabled={rows.length === 0}>
             <DownloadIcon />ส่งออก CSV ({rows.length})
           </button>
           <button type="button" className="btn btn-dark" onClick={() => setEditing({})}><UserPlusIcon />เพิ่มลูกค้า</button>
+          <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => {
+            handleFile(e.target.files[0]);
+            e.target.value = '';
+          }} />
         </div>
       </header>
 
-      <details className="card settings-card">
-        <summary><strong>ทดสอบการจำเบอร์ลูกค้าเก่าของบอท (Caller ID Lookup Simulator)</strong></summary>
-        <p className="muted small">จำลองการเช็กเบอร์ก่อนรับสาย ระบบจะทักลูกค้าเก่าด้วยชื่อ หรือขอข้อมูลเมื่อตรวจไม่พบ</p>
-        <label className="input-group">
-          เบอร์โทรเข้า
-          <input
-            type="tel"
-            inputMode="tel"
-            value={callerPhone}
-            onChange={(e) => setCallerPhone(e.target.value)}
-            placeholder="กรอกเบอร์โทร หรือเลือกตัวอย่าง"
-          />
-        </label>
-        <label className="input-group">
-          เลือกเบอร์ตัวอย่างจากรายชื่อลูกค้า
-          <select value="" onChange={(e) => e.target.value && setCallerPhone(e.target.value)}>
-            <option value="">เลือกเบอร์ตัวอย่าง</option>
-            {customers.map((c) => <option key={c.id} value={formatPhone(c.phone)}>{c.name} · {formatPhone(c.phone)}</option>)}
-          </select>
-        </label>
-        <div className="quota-box" aria-live="polite">
-          {!callerPhone.trim() ? (
-            <span className="muted">กรอกหรือเลือกเบอร์เพื่อเริ่มทดสอบ</span>
-          ) : !callerPhoneComplete ? (
-            <span className="muted">กรุณากรอกเบอร์โทรให้ครบก่อนตรวจสอบ</span>
-          ) : matchedCaller ? (
-            <>
-              <strong>พบลูกค้าเก่า: {matchedCaller.name}{matchedCaller.company ? ` · ${matchedCaller.company}` : ''}</strong>
-              <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ{matchedCaller.name.startsWith('คุณ') ? '' : ` คุณ${matchedCaller.name}`} Heritage Overseas ยินดีให้บริการค่ะ”</p>
-            </>
-          ) : (
-            <>
-              <strong>ไม่พบเบอร์นี้ในรายชื่อลูกค้า · ลูกค้าใหม่</strong>
-              <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ Heritage Overseas ยินดีให้บริการค่ะ ขอทราบชื่อและเบอร์ติดต่อกลับได้ไหมคะ”</p>
-            </>
-          )}
+      <div className="customers-overview">
+        <div className="customers-counts">
+          <span>ลูกค้าในระบบ <strong>{customers.length}</strong> ราย</span>
+          <span>โทรเข้าเดือนนี้ <strong>{callStats.size}</strong> ราย</span>
         </div>
-      </details>
-
-      <div className="split">
-        <div
-          className={'card dropzone' + (dragOver ? ' over' : '')}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files[0]); }}
-        >
-          <div className="drop-icon"><UploadIcon width={24} height={24} /></div>
-          <div className="drop-text">
-            <span className="strong">ลากไฟล์ CSV มาวางที่นี่</span>
-            <span className="muted small">ใช้ไฟล์ Template คอลัมน์: ชื่อ, บริษัท, เบอร์โทร, หมายเหตุ · เบอร์ 0xx และ +66 จะถูกแปลงเป็นรูปแบบเดียวกัน · เบอร์ซ้ำจะอัปเดตข้อมูลเดิม</span>
-            <button type="button" className="link-btn" onClick={downloadTemplate}><DownloadIcon width={16} height={16} />ดาวน์โหลด Template (.csv)</button>
+        <details className="customer-lookup">
+          <summary>จำลองการจำเบอร์ลูกค้า</summary>
+          <div className="customer-lookup-body">
+            <label className="input-group">
+              เบอร์โทรเข้า
+              <input
+                type="tel"
+                inputMode="tel"
+                value={callerPhone}
+                onChange={(e) => setCallerPhone(e.target.value)}
+                placeholder="กรอกเบอร์โทร หรือเลือกตัวอย่าง"
+              />
+            </label>
+            <label className="input-group">
+              เลือกเบอร์ตัวอย่างจากรายชื่อลูกค้า
+              <select value="" onChange={(e) => e.target.value && setCallerPhone(e.target.value)}>
+                <option value="">เลือกเบอร์ตัวอย่าง</option>
+                {customers.map((c) => <option key={c.id} value={formatPhone(c.phone)}>{c.name} · {formatPhone(c.phone)}</option>)}
+              </select>
+            </label>
+            <div className="quota-box" aria-live="polite">
+              {!callerPhone.trim() ? (
+                <span className="muted">กรอกหรือเลือกเบอร์เพื่อเริ่มทดสอบ</span>
+              ) : !callerPhoneComplete ? (
+                <span className="muted">กรุณากรอกเบอร์โทรให้ครบก่อนตรวจสอบ</span>
+              ) : matchedCaller ? (
+                <>
+                  <strong>พบลูกค้าเก่า: {matchedCaller.name}{matchedCaller.company ? ` · ${matchedCaller.company}` : ''}</strong>
+                  <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ {matchedCaller.name.startsWith('คุณ') ? matchedCaller.name : `คุณ${matchedCaller.name}`} Heritage Overseas ยินดีให้บริการค่ะ”</p>
+                </>
+              ) : (
+                <>
+                  <strong>ไม่พบเบอร์นี้ในรายชื่อลูกค้า · ลูกค้าใหม่</strong>
+                  <p>ตัวอย่างคำทักทาย: “สวัสดีค่ะ Heritage Overseas ยินดีให้บริการค่ะ ขอทราบชื่อและเบอร์ติดต่อกลับได้ไหมคะ”</p>
+                </>
+              )}
+            </div>
           </div>
-          <button type="button" className="btn btn-outline" onClick={() => fileRef.current?.click()}>เลือกไฟล์</button>
-          <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => { handleFile(e.target.files[0]); e.target.value = ''; }} />
-        </div>
-        <div className="card stat stat-side">
-          <span className="stat-label">ลูกค้าในระบบ</span>
-          <span className="stat-value">{customers.length}<span className="stat-unit"> ราย</span></span>
-          <span className="stat-sub">โทรเข้าเดือนนี้ {callStats.size} ราย</span>
-        </div>
+        </details>
       </div>
 
       {message && (
@@ -226,7 +221,17 @@ export default function Customers() {
                     <td>{c.company || '—'}</td>
                     <td className="muted num">{formatPhone(c.phone)}</td>
                     <td className="muted">{s ? formatDate(s.last) : '—'}</td>
-                    <td className="strong">{s ? s.count : 0}</td>
+                    <td>
+                      <div className="customer-history-cell">
+                        <span className="strong">{s?.count ?? 0}</span>
+                        <button type="button" className="link-btn" aria-label={`ดูประวัติการโทรของ ${c.name}`} onClick={(e) => {
+                          e.stopPropagation();
+                          setViewingId(c.id);
+                        }}>
+                          ดูประวัติ
+                        </button>
+                      </div>
+                    </td>
                     <td>
                       <span className="row-actions" onClick={(e) => e.stopPropagation()}>
                         <button type="button" className="icon-btn" aria-label={`แก้ไข ${c.name}`} onClick={() => setEditing(c)}><EditIcon /></button>
@@ -241,9 +246,10 @@ export default function Customers() {
         </div>
       </section>
 
-      {viewingId && customers.find((c) => c.id === viewingId) && (
+      {viewingCustomer && (
         <CustomerDrawer
-          customer={customers.find((c) => c.id === viewingId)}
+          key={viewingCustomer.id}
+          customer={viewingCustomer}
           calls={calls.filter((k) => k.customer_id === viewingId)}
           onClose={() => setViewingId(null)}
           onEdit={(c) => { setViewingId(null); setEditing(c); }}
@@ -377,7 +383,9 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" onClick={(e) => e.stopPropagation()}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}>
         <header className="drawer-head">
           <div className="name-cell">
             <span className="avatar avatar-old avatar-lg" aria-hidden="true">{customer.name.replace(/^คุณ/, '').trim().charAt(0)}</span>
@@ -406,9 +414,8 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
           <span className="section-label">ประวัติการโทร</span>
           {historyError && <p className="form-error" role="alert">{historyError}</p>}
           {historyLoading && <p className="empty">กำลังโหลดประวัติการโทรทั้งหมด…</p>}
-          {!historyLoading && allCalls.length === 0 ? (
-            <p className="empty">ยังไม่เคยโทรเข้ามา</p>
-          ) : (
+          {!historyLoading && !historyError && allCalls.length === 0 && <p className="empty">ยังไม่เคยโทรเข้ามา</p>}
+          {allCalls.length > 0 && (
             <ol className="history">
               {allCalls.map((c) => (
                 <li key={c.id} className="history-item">
