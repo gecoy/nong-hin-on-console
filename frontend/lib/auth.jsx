@@ -56,7 +56,7 @@ export function AuthProvider({ children }) {
       setUser(null);
       return;
     }
-    await supabase.auth.signOut();
+    return supabase.auth.signOut();
   }, []);
 
   const value = useMemo(() => ({ user, ready, signIn, signOut, enterDemo }), [user, ready, signIn, signOut, enterDemo]);

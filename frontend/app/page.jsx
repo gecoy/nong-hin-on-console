@@ -78,7 +78,9 @@ export default function Landing() {
   const [activeFeatureIndex, setActiveFeatureIndex] = useState(0);
   const [showFeatureDetail, setShowFeatureDetail] = useState(false);
   const [minutes, setMinutes] = useState(300);
-  const { user } = useAuth();
+  const { user, signOut } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
 
   useEffect(() => {
     const currentSlogan = LOGIN_SLOGANS[sloganIndex];
@@ -101,6 +103,19 @@ export default function Landing() {
   const monthly = minutes * rate;
   const demo = DEMOS[activeDemo];
   const activeFeature = FEATURES[activeFeatureIndex];
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    setSignOutError(false);
+    try {
+      const result = await signOut();
+      if (result?.error) setSignOutError(true);
+    } catch {
+      setSignOutError(true);
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   return (
     <div className="landing">
@@ -147,6 +162,14 @@ export default function Landing() {
         @media (prefers-reduced-motion: reduce) {
           .landing .lp-feature,.landing .lp-how article.card,.landing .lp-section[aria-labelledby="pricing-title"] article.card { transition: none; }
           .landing .lp-feature:hover,.landing .lp-how article.card:hover,.landing .lp-section[aria-labelledby="pricing-title"] article.card:hover { transform: none; }
+        }
+        .landing .lp-account { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+        .landing .lp-account .btn { white-space:nowrap; }
+        .landing .lp-auth-error { margin:0; padding:8px 16px; color:#8d2e2a; background:#fff0ef; text-align:center; }
+        @media (max-width:520px) {
+          .landing .lp-nav { flex-wrap:wrap; gap:8px; }
+          .landing .lp-account { margin-left:auto; }
+          .landing .lp-account .btn { padding-inline:10px; }
         }
       `}</style>
       <style jsx global>{`
@@ -1773,8 +1796,16 @@ export default function Landing() {
           <a href="#how-title">การทำงาน</a>
           <a href="#pricing-title">แพ็กเกจ</a>
         </nav>
-        <Link href={ctaHref} className="btn btn-ghost-light">{ctaLabel}</Link>
+        <div className="lp-account">
+          <Link href={ctaHref} className="btn btn-gold">{ctaLabel}</Link>
+          {user && (
+            <button type="button" className="btn btn-ghost-light" onClick={handleSignOut} disabled={signingOut}>
+              {signingOut ? 'กำลังออกจากระบบ…' : 'ออกจากระบบ'}
+            </button>
+          )}
+        </div>
       </header>
+      {signOutError && <p className="lp-auth-error" role="alert">ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง</p>}
 
       <section className="lp-dark lp-hero">
         <Veins opacity={0.1} />
