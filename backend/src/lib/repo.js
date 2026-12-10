@@ -9,7 +9,7 @@ export function createSupabaseRepo(url, serviceKey) {
   const db = createClient(url, serviceKey, { auth: { persistSession: false } });
   const one = async (q) => {
     const { data, error } = await q;
-    if (error) throw new Error(error.message);
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
     return data;
   };
   return {
@@ -38,6 +38,7 @@ export function createMemoryRepo(seed = {}) {
     async findCustomerByPhone(phone) { return customers.find((c) => c.phone === phone) || null; },
     async createCall(row) {
       const call = { id: crypto.randomUUID(), stage: 'received', transcript: [], ...row };
+      if (calls.has(call.id)) throw Object.assign(new Error('สายนี้มีอยู่แล้ว'), { code: '23505' });
       calls.set(call.id, call);
       return { ...call };
     },

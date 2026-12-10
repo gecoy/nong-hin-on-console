@@ -56,6 +56,12 @@ npm test                 # รันชุดทดสอบ
 
 หลังวางสาย ตรวจว่า Dashboard มีหนึ่งรายการต่อสาย แยกลูกค้าเก่าและใหม่ถูกต้อง และรายละเอียดสายใหม่ครบหกช่อง ตรวจในกลุ่ม LINE ว่าได้รับสรุปของทั้งสองสายจริง โดยเทียบเวลาและข้อมูลที่แจ้งในสายกับรายการใน Dashboard ถ้าส่งพลาด ดูเหตุผลที่หน้า Pipeline ก่อนกดส่งใหม่
 
+### ใช้ Webhook ของ Botnoi หลังวางสาย
+
+ใน Agent › Webhook เปิดสวิตช์ ใส่ `https://<โดเมน backend>/api/botnoi/webhook` เลือก Auth แบบ API key กำหนดชื่อ header เป็น `x-api-key` ใส่ค่า `VOICEBOT_API_KEY` แล้วกด Publish ใช้ webhook นี้เป็นทางบันทึกสายทางเดียวสำหรับ Agent เดียวกัน
+
+Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conversation_log` เป็นประวัติสาย แล้วสรุปจากบทสนทนาและส่ง LINE Preview ที่ไม่มีเลขโทรและสายที่ไม่มีคำพูดของลูกค้าจะถูกข้าม เหตุการณ์ที่มี `agent_id` และ `conversation_id` ซ้ำจะไม่สร้างสายหรือส่ง LINE ซ้ำ ส่วนช่องรายละเอียดสินค้าแบบแยก 6 ช่องยังต้องใช้ข้อมูลที่ส่งมาเป็น `enquiry` ผ่าน API เดิม
+
 ### สำหรับหน้าเว็บ (header `Authorization: Bearer <Supabase access token>`)
 
 | Method / Path | ใช้ทำอะไร |

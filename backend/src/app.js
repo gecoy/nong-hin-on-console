@@ -4,6 +4,7 @@ import { createLineClient, verifySignature } from './lib/line.js';
 import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
 import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript, submitCallRecord } from './lib/pipeline.js';
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
+import { ingestBotnoiCall } from './lib/botnoi.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
@@ -66,6 +67,11 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   app.get('/health', (_req, res) => res.json({ ok: true, store: repo.kind, line: line.configured }));
 
   // ---------- API สำหรับ voicebot ----------
+  app.post('/api/botnoi/webhook', requireVoicebot, async (req, res) => {
+    const result = await ingestBotnoiCall(repo, line, config, req.body);
+    res.status(result.status).json(result.body);
+  });
+
   // ตอนรับสาย: เช็กว่าเป็นลูกค้าเก่าไหม เพื่อทักด้วยชื่อ
   app.get('/api/customers/lookup', requireVoicebot, async (req, res) => {
     const { phone, customer } = await lookupCaller(repo, req.query.phone);

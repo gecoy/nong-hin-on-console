@@ -158,6 +158,65 @@ test('API ของ voicebot ต้องมี x-api-key ที่ถูกต�
   } finally { server.close(); }
 });
 
+test('Botnoi webhook บันทึกสายโทรศัพท์และส่ง LINE ครั้งเดียวเมื่อส่ง webhook ซ้ำ', async () => {
+  const { server, req, repo, line } = await startApp();
+  const payload = {
+    agent_id: 'agt_test',
+    conversation_id: 'oc_test',
+    status: 'canceled',
+    callerNumber: '0891111187',
+    start_time: '2026-12-10T11:36:36+07:00',
+    end_time: '2026-12-10T11:37:01+07:00',
+    conversation_log: [
+      '2026-12-10 11:36:48 [turn=t1] Bot: สวัสดีค่ะ',
+      '',
+      '2026-12-10 11:36:54 User: ขอซื้อหิน',
+      '2026-12-10 11:36:56 [turn=t2] Bot: [ผู้ใช้พูดแทรกก่อนพูดจบ]',
+      '2026-12-10 11:36:56 User: ขอซื้อหินแกรนิตดำ 20 แผ่น',
+    ].join('\n'),
+    analysis: { status: 'skipped', fields: [] },
+  };
+  try {
+    const webhook = '/api/botnoi/webhook';
+    const rejected = await req('POST', webhook, payload, { 'x-api-key': 'wrong' });
+    assert.equal(rejected.status, 401);
+    const responses = await Promise.all([req('POST', webhook, payload), req('POST', webhook, payload)]);
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 201]);
+    const results = await Promise.all(responses.map((response) => response.json()));
+    const created = results.find(({ stage }) => stage === 'sent');
+    assert.deepEqual(results.find(({ duplicate }) => duplicate), { id: created.id, duplicate: true });
+    const call = await repo.getCall(created.id);
+    assert.equal(call.caller_phone, '+66891111187');
+    assert.equal(call.customer_type, 'existing');
+    assert.equal(call.started_at, '2026-12-10T04:36:36.000Z');
+    assert.deepEqual(call.transcript, [
+      { role: 'bot', text: 'สวัสดีค่ะ' },
+      { role: 'customer', text: 'ขอซื้อหินแกรนิตดำ 20 แผ่น' },
+    ]);
+    assert.equal(line.sent.length, 1);
+    assert.match(line.sent[0].text, /ขอซื้อหินแกรนิตดำ 20 แผ่น/);
+  } finally { server.close(); }
+});
+
+test('Botnoi webhook ข้าม Preview ที่ไม่มีเบอร์และสายที่ไม่มีคำพูดผู้โทร', async () => {
+  const { server, req, repo, line } = await startApp();
+  const payload = { agent_id: 'agt_test', conversation_id: 'conv-web-test' };
+  try {
+    const preview = await req('POST', '/api/botnoi/webhook', payload);
+    assert.equal(preview.status, 200);
+    assert.deepEqual(await preview.json(), { ignored: 'missing_caller_number' });
+    const silent = await req('POST', '/api/botnoi/webhook', {
+      ...payload,
+      callerNumber: '0891111187',
+      conversation_log: '2026-12-10 11:36:48 [turn=t1] Bot: สวัสดีค่ะ',
+    });
+    assert.equal(silent.status, 200);
+    assert.deepEqual(await silent.json(), { ignored: 'empty_customer_transcript' });
+    assert.equal((await repo.listCallsByPhone('+66891111187')).length, 0);
+    assert.equal(line.sent.length, 0);
+  } finally { server.close(); }
+});
+
 test('MCP tools/list คืนรายชื่อ Tool ครบ 3 ตัว และตรวจ x-api-key', async () => {
   const { server, req } = await startApp();
   try {

@@ -24,10 +24,11 @@ export async function lookupCaller(repo, rawPhone) {
 }
 
 // 1) วางสาย: บันทึกสายใหม่
-export async function recordCall(repo, { caller_phone, started_at, ended_at }) {
+export async function recordCall(repo, { caller_phone, started_at, ended_at }, { id, transcript } = {}) {
   const { phone, customer } = await lookupCaller(repo, caller_phone);
   if (!/^\+66[1-9]\d{7,8}$/.test(phone)) throw httpError(400, 'caller_phone ต้องเป็นเบอร์ผู้โทรจริง');
   return repo.createCall({
+    ...(id ? { id } : {}),
     caller_phone: phone,
     ...(customer?.name ? { caller_name: customer.name } : {}),
     ...(customer?.company ? { caller_company: customer.company } : {}),
@@ -35,7 +36,7 @@ export async function recordCall(repo, { caller_phone, started_at, ended_at }) {
     customer_type: customer ? 'existing' : 'new',
     started_at: started_at || new Date().toISOString(),
     ended_at: ended_at || null,
-    stage: 'received',
+    ...(transcript ? { transcript, stage: 'transcribed' } : { stage: 'received' }),
   });
 }
 

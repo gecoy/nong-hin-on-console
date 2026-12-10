@@ -1,0 +1,66 @@
+import { createHash } from 'node:crypto';
+import { autoSummarizeAndPush, httpError, recordCall } from './pipeline.js';
+
+const TURN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+(?:\[turn=[^\]]+\]\s+)?(Bot|User):\s*/;
+
+function parseConversationLog(log) {
+  const transcript = [];
+  let current;
+  for (const line of log.split(/\r?\n/)) {
+    const prefix = TURN.exec(line);
+    if (prefix) {
+      current = { role: prefix[1] === 'Bot' ? 'bot' : 'customer', text: line.slice(prefix[0].length) };
+      transcript.push(current);
+    } else if (current && line.trim()) {
+      current.text += '\n' + line;
+    }
+  }
+  const turns = transcript.filter(({ text }) => text.trim() && text.trim() !== '[ผู้ใช้พูดแทรกก่อนพูดจบ]');
+  const merged = [];
+  for (const turn of turns) {
+    const last = merged.at(-1);
+    if (last?.role === 'customer' && turn.role === 'customer' && turn.text.startsWith(last.text)) {
+      merged[merged.length - 1] = turn;
+    } else {
+      merged.push(turn);
+    }
+  }
+  return merged;
+}
+
+export async function ingestBotnoiCall(repo, line, config, body = {}) {
+  if (typeof body.conversation_id !== 'string' || !body.conversation_id.trim()
+    || typeof body.agent_id !== 'string' || !body.agent_id.trim()) {
+    throw httpError(400, 'ต้องระบุ conversation_id และ agent_id');
+  }
+
+  if (typeof body.callerNumber !== 'string' || !body.callerNumber.trim()) {
+    return { status: 200, body: { ignored: 'missing_caller_number' } };
+  }
+  const transcript = typeof body.conversation_log === 'string' ? parseConversationLog(body.conversation_log) : [];
+  if (!transcript.some(({ role }) => role === 'customer')) {
+    return { status: 200, body: { ignored: 'empty_customer_transcript' } };
+  }
+  const start = Date.parse(body.start_time);
+  const end = Date.parse(body.end_time);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+    throw httpError(400, 'start_time หรือ end_time ไม่ถูกต้อง');
+  }
+
+  // Use the existing calls primary key to claim an event across server instances.
+  const hash = createHash('sha256').update(JSON.stringify(['botnoi', body.agent_id, body.conversation_id])).digest('hex');
+  const id = [hash.slice(0, 8), hash.slice(8, 12), hash.slice(12, 16), hash.slice(16, 20), hash.slice(20, 32)].join('-');
+  try {
+    await recordCall(repo, {
+      caller_phone: body.callerNumber,
+      started_at: new Date(start).toISOString(),
+      ended_at: new Date(end).toISOString(),
+    }, { id, transcript });
+  } catch (error) {
+    if (error.code !== '23505') throw error;
+    return { status: 200, body: { id, duplicate: true } };
+  }
+
+  const call = await autoSummarizeAndPush(repo, line, config, id);
+  return { status: 201, body: { id, stage: call.stage } };
+}
