@@ -2,6 +2,18 @@ import { normalizePhone } from './phone.js';
 import { buildSummaryText } from './message.js';
 import { summarizeTranscript } from './summarizer.js';
 
+const ENQUIRY_FIELDS = ['name', 'company', 'stone_type', 'size', 'quantity', 'delivery_location'];
+
+function cleanEnquiry(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const enquiry = {};
+  for (const field of ENQUIRY_FIELDS) {
+    const value = input[field];
+    if (typeof value === 'string' && value.trim()) enquiry[field] = value.trim();
+  }
+  return enquiry;
+}
+
 // ขั้นตอนของแต่ละสาย: received → transcribed → summarized → sent | failed
 // ทุกฟังก์ชันรับ repo และ line client เข้ามา เพื่อทดสอบได้โดยไม่ต้องต่อของจริง
 
@@ -14,9 +26,11 @@ export async function lookupCaller(repo, rawPhone) {
 // 1) วางสาย: บันทึกสายใหม่
 export async function recordCall(repo, { caller_phone, started_at, ended_at }) {
   const { phone, customer } = await lookupCaller(repo, caller_phone);
-  if (!phone) throw httpError(400, 'caller_phone ไม่ถูกต้อง');
+  if (!/^\+66[1-9]\d{7,8}$/.test(phone)) throw httpError(400, 'caller_phone ต้องเป็นเบอร์ผู้โทรจริง');
   return repo.createCall({
     caller_phone: phone,
+    ...(customer?.name ? { caller_name: customer.name } : {}),
+    ...(customer?.company ? { caller_company: customer.company } : {}),
     customer_id: customer?.id ?? null,
     customer_type: customer ? 'existing' : 'new',
     started_at: started_at || new Date().toISOString(),
@@ -38,24 +52,46 @@ export async function saveTranscript(repo, id, transcript) {
 // 3) สรุปเสร็จ แล้วส่งเข้า LINE ต่อทันที
 export async function saveSummaryAndPush(repo, line, id, body) {
   if (!body?.summary && !body?.summary_en) throw httpError(400, 'ต้องมี summary หรือ summary_en อย่างน้อย 1 ช่อง');
-  await mustExist(repo, id);
+  const call = await mustExist(repo, id);
   const patch = { stage: 'summarized', line_error: null };
   for (const k of ['summary', 'summary_en', 'topic', 'caller_name', 'caller_company']) {
     if (typeof body[k] === 'string') patch[k] = body[k].trim();
+  }
+  const captured = cleanEnquiry(body.enquiry);
+  if (Object.keys(captured).length) {
+    const enquiry = { ...call.enquiry, ...captured };
+    patch.enquiry = enquiry;
+    if (enquiry.name) patch.caller_name = enquiry.name;
+    if (enquiry.company) patch.caller_company = enquiry.company;
   }
   await repo.updateCall(id, patch);
   return pushToLine(repo, line, id);
 }
 
 // 3.5) สรุปจาก transcript อัตโนมัติ แล้วส่งเข้า LINE ทันที
-export async function autoSummarizeAndPush(repo, line, config, id, { fetchImpl } = {}) {
+export async function autoSummarizeAndPush(repo, line, config, id, { fetchImpl, enquiry } = {}) {
   const call = await mustExist(repo, id);
   if (!Array.isArray(call.transcript) || call.transcript.length === 0) {
     throw httpError(400, 'สายนี้ยังไม่มีบทสนทนา');
   }
   const customer = call.caller_phone ? await repo.findCustomerByPhone(call.caller_phone) : null;
-  const result = await summarizeTranscript(call.transcript, { customer, config, fetchImpl });
-  return saveSummaryAndPush(repo, line, id, result);
+  const captured = { ...cleanEnquiry(call.enquiry), ...cleanEnquiry(enquiry) };
+  const result = await summarizeTranscript(call.transcript, { customer, enquiry: captured, config, fetchImpl });
+  return saveSummaryAndPush(repo, line, id, { ...result, enquiry: captured });
+}
+
+export async function submitCallRecord(repo, line, config, body, { fetchImpl } = {}) {
+  const hasSummary = [body.summary, body.summary_en].some((value) => typeof value === 'string' && value.trim());
+  const hasTranscript = Array.isArray(body.transcript) && body.transcript.some((item) =>
+    typeof item?.text === 'string' && item.text.trim());
+  if (!hasSummary && !hasTranscript) {
+    throw httpError(400, 'ต้องระบุ summary, summary_en หรือ transcript ที่มีข้อความอย่างน้อย 1 อย่าง');
+  }
+
+  const call = await recordCall(repo, { ...body, ended_at: body.ended_at || new Date().toISOString() });
+  if (hasTranscript) await saveTranscript(repo, call.id, body.transcript);
+  if (hasSummary) return saveSummaryAndPush(repo, line, call.id, body);
+  return autoSummarizeAndPush(repo, line, config, call.id, { enquiry: body.enquiry, fetchImpl });
 }
 
 // 4) ส่งเข้า LINE (ใช้ทั้งตอนสรุปเสร็จ และปุ่ม "ส่งใหม่" ในหน้าสถานะงาน)

@@ -25,6 +25,7 @@ const SYSTEM_PROMPT = [
   'คุณคือผู้ช่วยสรุปสายโทรศัพท์ของร้าน/โรงงานหินอ่อนและแกรนิต "น้องหินอ่อน"',
   'สรุปบทสนทนาเป็นข้อความอิสระ 2 ภาษา (ภาษาไทยและภาษาอังกฤษ) ให้กระชับ เป็นธรรมชาติ ภาษาละ 3-5 บรรทัด',
   'ห้ามใช้ตารางหรือช่องฟอร์มตายตัว รองรับทุกเรื่อง เช่น สั่งซื้อหินใหม่ สั่งเพิ่ม คิวขนส่ง นัดเข้าดูหินที่โรงงานสามพราน หรือการชำระเงิน',
+  'สำหรับสายสอบถามหรือสั่งซื้อหิน ให้เก็บชื่อ บริษัท ชนิดหิน ขนาด จำนวน และสถานที่จัดส่งที่ลูกค้าแจ้งไว้ในสรุป ใช้รายละเอียดที่ยืนยันแล้วประกอบและอย่าเดาข้อมูลที่ขาด',
   'กฎสำคัญ: ห้ามแต่งราคาหินหรือเสนอราคาสินค้าขึ้นเองเด็ดขาด',
   'ตอบเป็น JSON Object เท่านั้น โดยมีคีย์: topic, summary, summary_en, caller_name, caller_company',
   'ค่า topic ให้เลือกให้ตรงกับเนื้อหา เช่น สอบถามสินค้า, สั่งซื้อเพิ่ม, การขนส่ง, การชำระเงิน, นัดหมายเข้าโรงงาน',
@@ -43,7 +44,7 @@ function detectTopic(text) {
   return { topic: 'สอบถามสินค้า', enLabel: 'Product inquiry' };
 }
 
-function buildFallbackSummary(transcript, customer) {
+function buildFallbackSummary(transcript, customer, enquiry) {
   const customerLines = transcript
     .filter((t) => t && t.role !== 'bot' && typeof t.text === 'string' && t.text.trim())
     .map((t) => t.text.trim());
@@ -59,17 +60,31 @@ function buildFallbackSummary(transcript, customer) {
   const callerLabel = customer?.name
     ? `${customer.name}${customer.company ? ` (${customer.company})` : ''}`
     : 'ลูกค้า';
+  const productDetails = [
+    enquiry.stone_type,
+    enquiry.size && `ขนาด ${enquiry.size}`,
+    enquiry.quantity && `จำนวน ${enquiry.quantity}`,
+    enquiry.delivery_location && `จัดส่งที่ ${enquiry.delivery_location}`,
+  ].filter(Boolean).join(' ');
+  const productDetailsEn = [
+    enquiry.stone_type,
+    enquiry.size && `size ${enquiry.size}`,
+    enquiry.quantity && `quantity ${enquiry.quantity}`,
+    enquiry.delivery_location && `delivery to ${enquiry.delivery_location}`,
+  ].filter(Boolean).join(', ');
+  const keyDetails = productDetails ? `${joinedPoints}\n${productDetails}` : joinedPoints;
 
   const summary = [
     `หัวข้อ: ${topic}`,
     `${callerLabel} ติดต่อเข้ามาเกี่ยวกับเรื่อง${topic}`,
-    `ใจความสำคัญ: ${joinedPoints}`,
+    `ใจความสำคัญ: ${keyDetails}`,
   ].join('\n');
 
   const summaryEn = [
     `Topic: ${enLabel} (${topic})`,
-    `Caller ${customer?.name ? `(${customer.name}) ` : ''}contacted regarding ${enLabel.toLowerCase()}.`,
+    `Caller${customer?.name ? ` ${callerLabel}` : ''} contacted regarding ${enLabel.toLowerCase()}.`,
     `Key points: ${joinedPoints}`,
+    ...(productDetailsEn ? [productDetailsEn] : []),
   ].join('\n');
 
   return {
@@ -98,10 +113,13 @@ function parseLlmJson(rawContent) {
   };
 }
 
-export async function summarizeTranscript(transcript, { customer = null, config = {}, fetchImpl = fetch } = {}) {
+export async function summarizeTranscript(transcript, { customer = null, enquiry = {}, config = {}, fetchImpl = fetch } = {}) {
   const safeTranscript = Array.isArray(transcript) ? transcript : [];
+  const caller = enquiry.name || enquiry.company
+    ? { ...customer, name: enquiry.name || customer?.name, company: enquiry.company || customer?.company }
+    : customer;
   if (!config?.llmApiKey) {
-    return buildFallbackSummary(safeTranscript, customer);
+    return buildFallbackSummary(safeTranscript, caller, enquiry);
   }
 
   const lines = formatTranscriptLines(safeTranscript);
@@ -125,16 +143,16 @@ export async function summarizeTranscript(transcript, { customer = null, config 
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `${customerContext}\n\nบทสนทนา:\n${lines.join('\n')}` },
+          { role: 'user', content: `${customerContext}\nรายละเอียดที่ยืนยัน: ${JSON.stringify(enquiry)}\n\nบทสนทนา:\n${lines.join('\n')}` },
         ],
       }),
     });
-    if (!res.ok) return buildFallbackSummary(safeTranscript, customer);
+    if (!res.ok) return buildFallbackSummary(safeTranscript, caller, enquiry);
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
     const parsed = parseLlmJson(content);
-    return parsed || buildFallbackSummary(safeTranscript, customer);
+    return parsed || buildFallbackSummary(safeTranscript, caller, enquiry);
   } catch {
-    return buildFallbackSummary(safeTranscript, customer);
+    return buildFallbackSummary(safeTranscript, caller, enquiry);
   }
 }

@@ -24,6 +24,7 @@ create table if not exists calls (
   topic text,                          -- หัวข้อสั้น ๆ ที่ AI ตั้งให้ เช่น สอบถามสินค้า, การขนส่ง, การชำระเงิน
   summary text,                        -- สรุปภาษาไทย แบบข้อความอิสระ ไม่ใช้ template ตายตัว
   summary_en text,                     -- สรุปภาษาอังกฤษ (สำหรับเจ้าของที่ไม่ได้พูดไทย)
+  enquiry jsonb,                        -- รายละเอียดการสอบถามหินที่ผู้โทรยืนยัน
   transcript jsonb not null default '[]'::jsonb,
   -- [ { "role": "bot" | "customer", "text": "..." } ]
   line_error text                      -- สาเหตุที่ส่ง LINE ไม่สำเร็จ เช่น โควตาข้อความของลูกค้าหมด

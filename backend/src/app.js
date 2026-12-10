@@ -2,7 +2,7 @@ import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createLineClient, verifySignature } from './lib/line.js';
 import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
-import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript } from './lib/pipeline.js';
+import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript, submitCallRecord } from './lib/pipeline.js';
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
@@ -76,15 +76,8 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   // 1) วางสาย
   app.post('/api/calls', requireVoicebot, async (req, res) => {
     const b = req.body || {};
-    const hasPayload = Boolean(b.summary || b.summary_en || (Array.isArray(b.transcript) && b.transcript.length));
-    const call = await recordCall(repo, {
-      ...b,
-      caller_phone: b.caller_phone || (hasPayload ? '0990000000' : ''),
-      ended_at: b.ended_at || (hasPayload ? new Date().toISOString() : null),
-    });
-    if (Array.isArray(b.transcript) && b.transcript.length > 0) await saveTranscript(repo, call.id, b.transcript);
-    if (b.summary || b.summary_en) return res.status(201).json(await saveSummaryAndPush(repo, line, call.id, b));
-    if (Array.isArray(b.transcript) && b.transcript.length > 0) return res.status(201).json(await autoSummarizeAndPush(repo, line, config, call.id));
+    const hasPayload = b.summary != null || b.summary_en != null || (Array.isArray(b.transcript) && b.transcript.length);
+    const call = hasPayload ? await submitCallRecord(repo, line, config, b) : await recordCall(repo, b);
     res.status(201).json(call);
   });
 

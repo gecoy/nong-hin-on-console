@@ -1,11 +1,5 @@
 import { normalizePhone } from './phone.js';
-import {
-  autoSummarizeAndPush,
-  lookupCaller,
-  recordCall,
-  saveSummaryAndPush,
-  saveTranscript,
-} from './pipeline.js';
+import { lookupCaller, submitCallRecord } from './pipeline.js';
 
 export const MCP_TOOLS = [
   {
@@ -14,7 +8,7 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        phone: { type: 'string', description: 'เบอร์โทรศัพท์ลูกค้า (รองรับทุกรูปแบบเบอร์ไทย)' },
+        phone: { type: 'string', description: 'เบอร์ผู้โทรจริงจาก caller ID ของสายเข้า (รองรับเบอร์ไทย)' },
       },
       required: ['phone'],
     },
@@ -33,11 +27,11 @@ export const MCP_TOOLS = [
   },
   {
     name: 'submit_call_record',
-    description: 'บันทึกสาย สรุปบทสนทนาอัตโนมัติ (ถ้ายังไม่มี summary) และส่งเข้ากลุ่ม LINE ทันที',
+    description: 'บันทึกครั้งเดียวหลังจบสาย สรุปจาก transcript ถ้ายังไม่มี summary และส่งเข้ากลุ่ม LINE ทันที',
     inputSchema: {
       type: 'object',
       properties: {
-        caller_phone: { type: 'string', description: 'เบอร์โทรผู้ติดต่อ' },
+        caller_phone: { type: 'string', description: 'เบอร์ผู้โทรจริงจาก caller ID ของสายเข้า (ไม่ใช้เบอร์ปลายทาง)' },
         started_at: { type: 'string', description: 'เวลาเริ่มสาย (ISO 8601)' },
         ended_at: { type: 'string', description: 'เวลาวางสาย (ISO 8601)' },
         transcript: {
@@ -57,6 +51,18 @@ export const MCP_TOOLS = [
         topic: { type: 'string', description: 'หัวข้อเรื่อง' },
         caller_name: { type: 'string', description: 'ชื่อผู้ติดต่อ' },
         caller_company: { type: 'string', description: 'บริษัทผู้ติดต่อ' },
+        enquiry: {
+          type: 'object',
+          description: 'รายละเอียดสายสอบถามหรือสั่งซื้อหิน ใช้เฉพาะข้อมูลที่ผู้โทรให้หรือยืนยัน และละช่องที่ยังไม่ทราบ',
+          properties: {
+            name: { type: 'string', description: 'ชื่อผู้ติดต่อ' },
+            company: { type: 'string', description: 'ชื่อบริษัท หรือระบุว่าติดต่อในนามบุคคลเมื่อยืนยันแล้ว' },
+            stone_type: { type: 'string', description: 'ชนิดหิน' },
+            size: { type: 'string', description: 'ขนาดพร้อมหน่วย' },
+            quantity: { type: 'string', description: 'จำนวนพร้อมหน่วย' },
+            delivery_location: { type: 'string', description: 'สถานที่จัดส่ง' },
+          },
+        },
       },
       required: ['caller_phone'],
     },
@@ -85,31 +91,7 @@ async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
   }
 
   if (name === 'submit_call_record') {
-    const call = await recordCall(repo, {
-      caller_phone: args.caller_phone,
-      started_at: args.started_at,
-      ended_at: args.ended_at,
-    });
-
-    if (Array.isArray(args.transcript) && args.transcript.length > 0) {
-      await saveTranscript(repo, call.id, args.transcript);
-    }
-
-    if (args.summary || args.summary_en) {
-      return saveSummaryAndPush(repo, line, call.id, {
-        summary: args.summary,
-        summary_en: args.summary_en,
-        topic: args.topic,
-        caller_name: args.caller_name,
-        caller_company: args.caller_company,
-      });
-    }
-
-    if (Array.isArray(args.transcript) && args.transcript.length > 0) {
-      return autoSummarizeAndPush(repo, line, config, call.id, { fetchImpl });
-    }
-
-    throw new Error('ต้องระบุ summary, summary_en หรือ transcript อย่างน้อย 1 อย่าง');
+    return submitCallRecord(repo, line, config, args, { fetchImpl });
   }
 
   throw new Error(`ไม่พบ tool: ${name}`);

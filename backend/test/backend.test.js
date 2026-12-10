@@ -240,9 +240,70 @@ test('MCP tools/call submit_call_record สรุปอัตโนมัติ�
     assert.equal(rpc.result.isError, false);
     const call = JSON.parse(rpc.result.content[0].text);
     assert.equal(call.stage, 'sent');
+    assert.equal(call.customer_type, 'existing');
+    assert.equal(call.caller_name, 'คุณธนพล');
+    assert.ok(call.ended_at);
     assert.equal(call.topic, 'สั่งซื้อเพิ่ม');
     assert.equal(line.sent.length, 1);
+    assert.match(line.sent[0].text, /คุณธนพล/);
     assert.match(line.sent[0].text, /คาราร่า/);
+  } finally { server.close(); }
+});
+
+test('MCP บันทึกรายละเอียดครบหกช่องของลูกค้าใหม่และส่งสรุปเข้า LINE', async () => {
+  const { server, req, repo, line } = await startApp();
+  const enquiry = {
+    name: 'คุณมะลิ',
+    company: 'บริษัททดสอบ',
+    stone_type: 'แกรนิตดำ',
+    size: '60 × 60 ซม.',
+    quantity: '20 แผ่น',
+    delivery_location: 'บางนา',
+  };
+  try {
+    const res = await req('POST', '/api/mcp', {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/call',
+      params: {
+        name: 'submit_call_record',
+        arguments: {
+          caller_phone: '0892223333',
+          transcript: [{ role: 'customer', text: 'ต้องการสั่งหินค่ะ' }],
+          enquiry: { ...enquiry, size: ' 60 × 60 ซม. ', extra: 'ไม่ใช่รายละเอียดลูกค้า' },
+        },
+      },
+    });
+    const { result } = await res.json();
+    assert.equal(result.isError, false);
+    const call = JSON.parse(result.content[0].text);
+    assert.equal(call.customer_type, 'new');
+    assert.equal(call.caller_name, enquiry.name);
+    assert.equal(call.caller_company, enquiry.company);
+    assert.deepEqual((await repo.getCall(call.id)).enquiry, enquiry);
+    assert.equal(call.stage, 'sent');
+    assert.equal(line.sent.length, 1);
+    for (const value of Object.values(enquiry)) assert.ok(line.sent[0].text.includes(value), value);
+  } finally { server.close(); }
+});
+
+test('รับสายแบบ one-shot ผ่าน REST ต้องใช้ caller ID จริงและบันทึกรายละเอียด', async () => {
+  const { server, req, repo, line } = await startApp();
+  const body = { summary: 'ลูกค้าใหม่ขอซื้อแกรนิตดำ', enquiry: { stone_type: 'แกรนิตดำ' } };
+  try {
+    for (const caller_phone of [undefined, '123']) {
+      const rejected = await req('POST', '/api/calls', { ...body, caller_phone });
+      assert.equal(rejected.status, 400);
+    }
+    assert.equal(line.sent.length, 0);
+
+    const res = await req('POST', '/api/calls', { ...body, caller_phone: '0812223333' });
+    assert.equal(res.status, 201);
+    const call = await res.json();
+    assert.equal(call.caller_phone, '+66812223333');
+    assert.deepEqual((await repo.getCall(call.id)).enquiry, body.enquiry);
+    assert.equal(call.stage, 'sent');
+    assert.equal(line.sent.length, 1);
   } finally { server.close(); }
 });
 
