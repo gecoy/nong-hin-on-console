@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
 import { CustomerTag, StageTracker } from '@/components/ui.jsx';
-import { AlertIcon, ChatIcon, CopyIcon, PhoneIcon, RefreshIcon } from '@/components/Icons.jsx';
-import { DEMO_LINE_QUOTA, callerName, formatDate, formatTime, initialOf, isToday } from '@/lib/format.js';
+import { AlertIcon, ChatIcon, CopyIcon, PhoneIcon, RefreshIcon, SearchIcon } from '@/components/Icons.jsx';
+import { DEMO_LINE_QUOTA, callerName, formatDate, formatTime, initialOf } from '@/lib/format.js';
 import { BACKEND_URL, isDemoMode, supabase } from '@/lib/supabase.js';
 
 const COLUMNS = [
@@ -22,9 +22,15 @@ const DEMO_NORMAL_QUOTA = {
   groupMembers: DEMO_LINE_QUOTA.groupMembers,
 };
 
+const TIME_ZONE = 'Asia/Bangkok';
+const dateKey = new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE });
+
 export default function PipelinePage() {
   const { calls, customers, retryPush } = useData();
   const [range, setRange] = useState('today');
+  const [query, setQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [lineStatus, setLineStatus] = useState({ loading: true, data: null, error: '' });
   const [refreshStatus, setRefreshStatus] = useState(0);
   const [simulateQuotaFull, setSimulateQuotaFull] = useState(false);
@@ -32,10 +38,24 @@ export default function PipelinePage() {
   const [selectedCallId, setSelectedCallId] = useState(null);
   const [notice, setNotice] = useState(null);
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
+  const today = dateKey.format(Date.now());
+  const invalidRange = range === 'custom' && fromDate && toDate && fromDate > toDate;
   const list = useMemo(() => {
+    if (invalidRange) return [];
     const allCalls = simulatedCall ? [simulatedCall, ...calls] : calls;
-    return range === 'today' ? allCalls.filter((c) => isToday(c.started_at)) : allCalls;
-  }, [calls, range, simulatedCall]);
+    const search = query.trim().normalize('NFC').toLocaleLowerCase('th');
+    const month = today.slice(0, 7);
+    const start = range === 'today' ? today : range === 'custom' ? fromDate : '';
+    const end = range === 'today' ? today : range === 'custom' ? toDate : '';
+    return allCalls.filter((call) => {
+      const timestamp = Date.parse(call.started_at);
+      if (!Number.isFinite(timestamp)) return false;
+      const day = dateKey.format(timestamp);
+      if (range === 'month' && !day.startsWith(month)) return false;
+      if ((start && day < start) || (end && day > end)) return false;
+      return !search || callerName(call, customerById.get(call.customer_id)).normalize('NFC').toLocaleLowerCase('th').includes(search);
+    });
+  }, [calls, customerById, fromDate, invalidRange, query, range, simulatedCall, toDate, today]);
 
   useEffect(() => {
     let active = true;
@@ -123,6 +143,8 @@ export default function PipelinePage() {
   function simulateIncomingCall() {
     const now = new Date().toISOString();
     setNotice(null);
+    setQuery('');
+    setRange('today');
     setSimulatedCall({
       id: `simulation-${Date.now()}`,
       caller_name: 'คุณตัวอย่าง ลูกค้าทดลอง',
@@ -161,57 +183,52 @@ export default function PipelinePage() {
   }
 
   return (
-    <main className="main">
-      <header className="page-header">
+    <main className="main pipeline-page">
+      <header className="page-header pipeline-header">
         <div className="page-title">
-          <span className="eyebrow">รับสาย → ถอดความ → สรุป → ส่ง LINE</span>
           <h1>สถานะงาน</h1>
+          <p className="muted">ติดตามแต่ละสาย ตั้งแต่รับสายจนถึงส่งสรุปเข้า LINE</p>
         </div>
-        <div className="actions">
-          <div className="pills" role="group" aria-label="ช่วงเวลา">
-            <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
-            <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
-          </div>
-          <button type="button" className="btn btn-outline" onClick={simulateIncomingCall} disabled={Boolean(isSimulationRunning)}>
-            <PhoneIcon />{isSimulationRunning ? 'กำลังจำลองสาย…' : '+ จำลองสายเข้าสด'}
-          </button>
-        </div>
+        <button type="button" className="btn btn-outline" onClick={simulateIncomingCall} disabled={Boolean(isSimulationRunning)}>
+          <PhoneIcon />{isSimulationRunning ? 'กำลังจำลองสาย…' : 'จำลองสายเข้า'}
+        </button>
       </header>
 
       {notice && <div className={'alert ' + (notice.ok ? 'alert-ok' : '')} role="status">{notice.text}</div>}
 
       <section className={'card quota-card' + (quotaLeft === 0 ? ' empty-quota' : '')} aria-label="โควตาข้อความ LINE">
-        <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
+        <span className="settings-icon line"><ChatIcon width={16} height={16} /></span>
         <div className="quota-text">
           {lineStatus.loading ? <strong>กำลังโหลดสถานะโควตา LINE…</strong> : q ? (
             <>
-              <strong>โควตาข้อความ LINE เดือนนี้: ใช้ไป {q.used} จาก {q.limit === null ? 'ไม่จำกัด' : q.limit} ข้อความ</strong>
-              <p>
-                {q.groupMembers
-                  ? `ส่งสรุปเข้ากลุ่ม 1 ครั้งใช้โควตาประมาณ ${q.groupMembers} ข้อความ (${q.groupMembers} คนในกลุ่ม)`
-                  : 'LINE ยังไม่แจ้งจำนวนสมาชิกในกลุ่ม กรุณาตรวจสอบสิทธิ์บอทในกลุ่ม'}
-                {quotaLeft === 0
-                  ? ' · โควตาหมดแล้ว ลูกค้าต้องเพิ่มโควตาหรือเปลี่ยนแพ็กเกจใน LINE Official Account'
-                  : quotaLeft !== null && q.groupMembers
-                    ? ` · ส่งได้อีกประมาณ ${Math.floor(quotaLeft / q.groupMembers)} สรุป`
-                    : ''}
-              </p>
+              <strong>โควตา LINE เดือนนี้ · ใช้ {q.used}{q.limit === null ? ' ข้อความ (ไม่จำกัด)' : ` / ${q.limit} ข้อความ`}</strong>
+              {quotaLeft === 0 && <p className="text-fail">โควตาหมดแล้ว เพิ่มโควตาใน LINE Official Account เพื่อส่งต่อ</p>}
             </>
           ) : (
             <strong>ยังไม่มีข้อมูลโควตา LINE</strong>
           )}
-          {!isDemoMode && lineStatus.data && (
-            <p>
-              LINE {connected === undefined ? 'ไม่ทราบสถานะการเชื่อมต่อ' : connected ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}
-              {' · '}
-              กลุ่ม {hasGroup === undefined ? 'ไม่ทราบสถานะ' : hasGroup ? 'เชื่อมต่อแล้ว' : 'ยังไม่ได้เชื่อมต่อ'}
-            </p>
-          )}
           {lineStatus.error && <p className="text-fail">{lineStatus.error}</p>}
           {quota?.ok === false && <p className="text-fail">{quota.error || 'ดึงข้อมูลโควตาจาก LINE ไม่สำเร็จ'}</p>}
-          <p>หาก LINE ปฏิเสธการส่งเพราะโควตาหมด เป็นโควตาบัญชีของลูกค้า ไม่ใช่ความผิดพลาดของระบบเรา</p>
+          {(q || (!isDemoMode && lineStatus.data)) && (
+            <details className="quota-details">
+              <summary>รายละเอียดโควตาและการเชื่อมต่อ</summary>
+              {q && (
+                <p>
+                  {q.groupMembers ? `ส่งเข้ากลุ่ม 1 ครั้งใช้ประมาณ ${q.groupMembers} ข้อความ` : 'LINE ยังไม่แจ้งจำนวนสมาชิกในกลุ่ม'}
+                  {quotaLeft > 0 && q.groupMembers ? ` · ส่งได้อีกประมาณ ${Math.floor(quotaLeft / q.groupMembers)} สรุป` : ''}
+                </p>
+              )}
+              {!isDemoMode && lineStatus.data && (
+                <p>
+                  LINE {connected === undefined ? 'ไม่ทราบสถานะ' : connected ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}
+                  {' · '}
+                  กลุ่ม {hasGroup === undefined ? 'ไม่ทราบสถานะ' : hasGroup ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}
+                </p>
+              )}
+            </details>
+          )}
         </div>
-        <span className="hint">
+        <span className="hint quota-actions">
           {simulateQuotaFull ? 'โหมดจำลอง' : isDemoMode ? 'ตัวเลขตัวอย่าง' : lineStatus.data ? 'ข้อมูลจาก LINE' : ''}
           {!isDemoMode && <button type="button" className="link-btn" onClick={() => setRefreshStatus((v) => v + 1)}>รีเฟรช</button>}
         </span>
@@ -225,6 +242,35 @@ export default function PipelinePage() {
           </div>
         )}
       </section>
+
+      <section className="pipeline-filters" aria-label="ตัวกรองรายการสาย">
+        <label className="search">
+          <SearchIcon width={16} height={16} aria-hidden="true" />
+          <input type="search" aria-label="ค้นหาชื่อลูกค้า" placeholder="ค้นหาชื่อลูกค้า" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <div className="pills" role="group" aria-label="ช่วงเวลา">
+          <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
+          <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
+          <button type="button" className={'pill' + (range === 'custom' ? ' active' : '')} aria-pressed={range === 'custom'} onClick={() => setRange('custom')}>เลือกช่วงวันที่</button>
+        </div>
+        {range === 'custom' && (
+          <div className="pipeline-dates">
+            <label className="input-group">
+              ตั้งแต่วันที่
+              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+            </label>
+            <label className="input-group">
+              ถึงวันที่
+              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} aria-invalid={Boolean(invalidRange)} aria-describedby={invalidRange ? 'pipeline-date-error' : undefined} />
+            </label>
+          </div>
+        )}
+      </section>
+      {invalidRange ? (
+        <p id="pipeline-date-error" className="form-error" role="alert">วันที่สิ้นสุดต้องตรงกับหรืออยู่หลังวันที่เริ่มต้น</p>
+      ) : list.length === 0 && (
+        <p className="muted small" role="status">ไม่พบสายตามตัวกรองที่เลือก</p>
+      )}
 
       <div className="kanban" role="list">
         {COLUMNS.map((col) => {
@@ -262,7 +308,7 @@ export default function PipelinePage() {
                         <span className={'avatar avatar-sm ' + (c.customer_type === 'new' ? 'avatar-new' : 'avatar-old')} aria-hidden="true">{initialOf(name)}</span>
                         <div className="kanban-card-title">
                           <strong>{name}</strong>
-                          <span>{isToday(c.started_at) ? '' : formatDate(c.started_at) + ' · '}{formatTime(c.started_at)} น.</span>
+                          <span>{dateKey.format(new Date(c.started_at)) === today ? '' : formatDate(c.started_at, TIME_ZONE) + ' · '}{formatTime(c.started_at, TIME_ZONE)} น.</span>
                         </div>
                       </div>
                       <div className="kanban-tags">
@@ -312,7 +358,7 @@ function CallModal({ call, customer, onClose, onCopy }) {
       <section className="modal card" style={{ maxWidth: 720, maxHeight: '90vh', overflowY: 'auto' }} role="dialog" aria-modal="true" aria-labelledby="call-modal-title" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <div>
-            <span className="eyebrow">รายละเอียดสาย · {formatTime(call.started_at)} น.</span>
+            <span className="eyebrow">รายละเอียดสาย · {formatTime(call.started_at, TIME_ZONE)} น.</span>
             <h2 id="call-modal-title">{name}</h2>
           </div>
           <button type="button" className="icon-btn" aria-label="ปิดรายละเอียดสาย" onClick={onClose}>×</button>
