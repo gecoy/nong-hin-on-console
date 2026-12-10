@@ -5,6 +5,7 @@ import { BACKEND_URL, supabase } from '@/lib/supabase.js';
 import { ChatIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import { LINE_TEXT_LIMIT } from '@/lib/format.js';
+import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
 const DEFAULT_PREFS = { lang: 'both', includePhone: true };
@@ -24,23 +25,6 @@ function demoPrefs() {
   } catch {
     return DEFAULT_PREFS;
   }
-}
-
-async function staffRequest(path, { method = 'GET', body, signal } = {}) {
-  const { data, error } = await supabase.auth.getSession();
-  if (error || !data.session?.access_token) throw new Error('กรุณาเข้าสู่ระบบใหม่เพื่อเชื่อมต่อ LINE');
-  const response = await fetch(`${BACKEND_URL}${path}`, {
-    method,
-    signal,
-    headers: {
-      Authorization: `Bearer ${data.session.access_token}`,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error || 'เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
-  return result;
 }
 
 export default function SettingsPage() {

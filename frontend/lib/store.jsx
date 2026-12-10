@@ -3,12 +3,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { BACKEND_URL, supabase, isDemoMode } from './supabase.js';
 import { mockCalls, mockCustomers } from './mock.js';
+import { bangkokDay, bangkokStart } from './format.js';
+import { readCallHistory } from './call-history.js';
 
 const DataContext = createContext(null);
 
 function startOfMonthIso() {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), 1).toISOString();
+  return bangkokStart(bangkokDay().slice(0, 7) + '-01');
 }
 
 export function DataProvider({ children }) {
@@ -21,16 +22,19 @@ export function DataProvider({ children }) {
     if (isDemoMode) return;
     setLoading(true);
     setError('');
-    const [c, k] = await Promise.all([
-      supabase.from('customers').select('*').order('name'),
-      supabase.from('calls').select('*').gte('started_at', startOfMonthIso()).order('started_at', { ascending: false }),
-    ]);
-    if (c.error || k.error) setError((c.error || k.error).message);
-    else {
-      setCustomers(c.data);
-      setCalls(k.data);
+    try {
+      const [result, monthCalls] = await Promise.all([
+        supabase.from('customers').select('*').order('name'),
+        readCallHistory({ from: startOfMonthIso() }),
+      ]);
+      if (result.error) throw new Error(result.error.message);
+      setCustomers(result.data);
+      setCalls(monthCalls);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -96,7 +100,7 @@ export function DataProvider({ children }) {
   const retryPush = useCallback(async (id) => {
     if (isDemoMode) {
       setCalls((prev) => prev.map((c) => (c.id === id ? { ...c, stage: 'sent', line_error: null } : c)));
-      return;
+      return { stage: 'sent', line_error: null };
     }
     // ให้ backend ส่งเข้า LINE ใหม่ (ใช้ token ของพนักงานที่ล็อกอินอยู่)
     try {
@@ -112,6 +116,7 @@ export function DataProvider({ children }) {
       if (!res.ok) throw new Error(body.error || 'ส่งใหม่ไม่สำเร็จ');
       // ผลลัพธ์จะเข้ามาทาง Realtime อยู่แล้ว แต่อัปเดตทันทีให้เห็นเร็วขึ้น
       setCalls((prev) => prev.map((c) => (c.id === id ? { ...c, ...body } : c)));
+      return body;
     } catch (e) {
       window.alert(e.message);
     }

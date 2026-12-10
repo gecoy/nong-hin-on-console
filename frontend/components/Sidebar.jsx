@@ -10,6 +10,15 @@ import { displayName, useAuth } from '@/lib/auth.jsx';
 import { useData } from '@/lib/store.jsx';
 import { durationSec } from '@/lib/format.js';
 
+export const APP_LINKS = [
+  { href: '/dashboard', label: 'Dashboard', icon: GridIcon },
+  { href: '/pipeline', label: 'สถานะงาน', icon: KanbanIcon },
+  { href: '/customers', label: 'รายชื่อลูกค้า', icon: UsersIcon },
+  { href: '/products', label: 'สินค้า', icon: GridIcon },
+  { href: '/ai-agent', label: 'AI Agent', icon: SettingsIcon },
+  { href: '/settings', label: 'ตั้งค่า', icon: SettingsIcon },
+];
+
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
@@ -51,12 +60,7 @@ export default function Sidebar() {
   const failedCalls = calls.filter((call) => call.stage === 'failed').length;
   const activeCalls = calls.filter((call) => ['received', 'transcribed', 'summarized'].includes(call.stage)).length;
 
-  const navItems = [
-    { href: '/dashboard', label: 'Dashboard', icon: GridIcon },
-    { href: '/pipeline', label: 'สถานะงาน', icon: KanbanIcon, badge: failedCalls || activeCalls, alert: failedCalls > 0 },
-    { href: '/customers', label: 'รายชื่อลูกค้า', icon: UsersIcon, badge: customers.length },
-    { href: '/settings', label: 'ตั้งค่า', icon: SettingsIcon },
-  ];
+  const badges = { '/pipeline': failedCalls || activeCalls, '/customers': customers.length };
 
   async function logout() {
     await signOut();
@@ -105,9 +109,13 @@ export default function Sidebar() {
         .sidebar.collapsed .bot-card > div:not(.bot-card-head),
         .sidebar.collapsed .demo-badge { display: none; }
         .sidebar.collapsed .bot-avatar { width: 40px; height: 40px; }
-        .sidebar.collapsed .user-box { flex-direction: column; flex-wrap: nowrap; justify-content: center; align-items: center; gap: 9px; padding-top: 12px; }
-        .sidebar.collapsed .user-text { display: none; }
-        .sidebar.collapsed .logout-btn { width: 36px; height: 36px; }
+        @media (min-width: 761px) {
+          .sidebar.collapsed .profile-trigger { justify-content: center; padding-inline: 0; }
+          .sidebar.collapsed .user-text,
+          .sidebar.collapsed .profile-chevron,
+          .sidebar.collapsed .logout-label { display: none; }
+          .sidebar.collapsed .logout-btn { justify-content: center; padding-inline: 0; }
+        }
         .sidebar .nav-link[title] { cursor: pointer; }
         @media (max-width: 760px) {
           .sidebar { position: relative; top: auto; align-self: stretch; height: auto; flex: 1 1 100%; }
@@ -123,8 +131,6 @@ export default function Sidebar() {
           .sidebar.collapsed .nav-link-label { max-width: 170px; opacity: 1; }
           .sidebar.collapsed .nav-link > span[aria-label] { position: static; min-width: 22px !important; height: 22px !important; padding: 0 6px !important; font-size: 11px !important; border: 0; margin-left: auto; }
           .sidebar.collapsed .bot-card { display: none; }
-          .sidebar.collapsed .user-box { flex-direction: row; align-items: center; justify-content: flex-start; flex-wrap: nowrap; }
-          .sidebar.collapsed .user-text { display: flex; }
         }
         .sidebar .nav-label { color: #b8ad99; letter-spacing: .12em; font-size: 10px; font-weight: 700; text-transform: uppercase; }
         .sidebar .nav-list { gap: 7px; }
@@ -137,11 +143,18 @@ export default function Sidebar() {
         .sidebar .live { color: #d6bd86; }
         .sidebar .live::before { box-shadow: 0 0 0 3px rgba(133,177,130,.13),0 0 10px rgba(133,177,130,.35); }
         .sidebar .demo-badge { border: 1px solid rgba(218,194,143,.2); border-radius: 8px; background: rgba(196,164,99,.12); color: #e1c995; }
-        .sidebar .user-box { border-top: 1px solid rgba(226,204,159,.14); }
+        .sidebar .user-box { display: block; border-top: 1px solid rgba(226,204,159,.14); }
         .sidebar .avatar-dark { border: 1px solid rgba(218,194,143,.24); background: #373128; color: #e4d0a6; }
-        .sidebar .logout-btn { border-radius: 10px; transition: background .18s ease,color .18s ease; }
+        .sidebar .profile-trigger { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px; border-radius: 10px; cursor: pointer; list-style: none; color: #e2d2ae; }
+        .sidebar .profile-trigger::-webkit-details-marker { display: none; }
+        .sidebar .profile-trigger:hover,.sidebar .user-box[open] .profile-trigger { background: rgba(255,255,255,.065); }
+        .sidebar .profile-chevron { flex-shrink: 0; }
+        .sidebar .user-box[open] .profile-chevron { transform: rotate(180deg); }
+        .sidebar .profile-actions { position: absolute; inset: auto 0 calc(100% + 4px); z-index: 2; padding: 4px; border: 1px solid rgba(226,204,159,.2); border-radius: 12px; background: #29251e; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+        .sidebar .user-box:not([open]) .profile-actions { display: none; }
+        .sidebar .logout-btn { width: 100%; height: auto; min-height: 44px; justify-content: flex-start; gap: 8px; padding: 0 10px; border-radius: 8px; font-size: 13px; transition: background .18s ease,color .18s ease; }
         .sidebar .logout-btn:hover { color: #f2d9a4; background: rgba(255,255,255,.08); }
-        .sidebar a:focus-visible,.sidebar button:focus-visible { outline: 2px solid #d4b36e; outline-offset: 3px; }
+        .sidebar a:focus-visible,.sidebar button:focus-visible,.sidebar summary:focus-visible { outline: 2px solid #d4b36e; outline-offset: 3px; }
         @media (prefers-reduced-motion: reduce) {
           .sidebar,.sidebar * { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
           .sidebar .nav-link:hover { transform: none; }
@@ -170,8 +183,10 @@ export default function Sidebar() {
       <div>
         <p className="nav-label">เมนู</p>
         <div className="nav-list">
-          {navItems.map(({ href, label, icon: Icon, badge, alert }) => {
+          {APP_LINKS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
+            const badge = badges[href];
+            const alert = href === '/pipeline' && failedCalls > 0;
             return (
               <Link
                 key={href}
@@ -212,14 +227,30 @@ export default function Sidebar() {
         {isDemoMode && <span className="demo-badge">โหมดข้อมูลตัวอย่าง</span>}
       </div>
 
-      <div className="user-box">
-        <span className="avatar avatar-dark" aria-hidden="true">{displayName(user).charAt(0).toUpperCase()}</span>
-        <span className="user-text">
-          <span className="user-name">{displayName(user)}</span>
-          <span className="user-email">{user?.email}</span>
-        </span>
-        <button type="button" className="logout-btn" onClick={logout} aria-label="ออกจากระบบ" title="ออกจากระบบ"><LogoutIcon /></button>
-      </div>
+      <details className="user-box" onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+      }} onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.currentTarget.open) {
+          e.currentTarget.querySelector('summary')?.focus();
+          e.currentTarget.open = false;
+        }
+      }}>
+        <summary className="profile-trigger" aria-label={`เมนูบัญชีของ ${displayName(user)}`}>
+          <span className="avatar avatar-dark" aria-hidden="true">{displayName(user).charAt(0).toUpperCase()}</span>
+          <span className="user-text">
+            <span className="user-name">{displayName(user)}</span>
+            <span className="user-email">{user?.email}</span>
+          </span>
+          <svg className="profile-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m6 15 6-6 6 6" />
+          </svg>
+        </summary>
+        <div className="profile-actions">
+          <button type="button" className="logout-btn" onClick={logout} aria-label="ออกจากระบบ" title="ออกจากระบบ">
+            <LogoutIcon /><span className="logout-label">ออกจากระบบ</span>
+          </button>
+        </div>
+      </details>
     </nav>
   );
 }

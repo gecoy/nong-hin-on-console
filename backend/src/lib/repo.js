@@ -16,6 +16,7 @@ export function createSupabaseRepo(url, serviceKey) {
     kind: 'supabase',
     db,
     findCustomerByPhone: (phone) => one(db.from('customers').select('*').eq('phone', phone).maybeSingle()),
+    getCustomer: (id) => one(db.from('customers').select('id').eq('id', id).maybeSingle()),
     async ensureCustomer(row) {
       const inserted = await one(db.from('customers')
         .upsert(row, { onConflict: 'phone', ignoreDuplicates: true })
@@ -31,6 +32,16 @@ export function createSupabaseRepo(url, serviceKey) {
     )) || [],
     getSetting: async (key) => (await one(db.from('settings').select('value').eq('key', key).maybeSingle()))?.value ?? null,
     setSetting: (key, value) => one(db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
+    async listSettings(prefix) {
+      const rows = [];
+      const pageSize = 500;
+      for (let from = 0; ; from += pageSize) {
+        const page = await one(db.from('settings').select('key,value')
+          .like('key', `${prefix}%`).order('key').range(from, from + pageSize - 1));
+        rows.push(...page);
+        if (page.length < pageSize) return rows;
+      }
+    },
     async rememberLineMessage(row) {
       const created = await one(db.from('line_chat_messages')
         .upsert(row, { onConflict: 'id', ignoreDuplicates: true }).select().maybeSingle());
@@ -55,6 +66,7 @@ export function createMemoryRepo(seed = {}) {
   return {
     kind: 'memory',
     async findCustomerByPhone(phone) { return customers.find((c) => c.phone === phone) || null; },
+    async getCustomer(id) { return customers.find((c) => c.id === id) || null; },
     async ensureCustomer(row) {
       const existing = customers.find((c) => c.phone === row.phone);
       if (existing) return { ...existing };
@@ -84,6 +96,9 @@ export function createMemoryRepo(seed = {}) {
     },
     async getSetting(key) { return settings.has(key) ? settings.get(key) : null; },
     async setSetting(key, value) { settings.set(key, value); },
+    async listSettings(prefix) {
+      return [...settings].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }));
+    },
     async rememberLineMessage(row) {
       if (!lineMessages.has(row.id)) lineMessages.set(row.id, { delivered: true, ...row });
       return { ...lineMessages.get(row.id) };

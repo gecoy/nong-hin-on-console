@@ -6,6 +6,7 @@ import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, 
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
 import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
+import { getAgentProfile, listFollowUps, listProducts, saveAgentProfile, saveFollowUp, saveProduct } from './lib/sales.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
@@ -121,6 +122,14 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   });
 
   // ---------- API สำหรับหน้าเว็บ (พนักงาน) ----------
+  app.get('/api/products', requireStaff, async (_req, res) => res.json(await listProducts(repo)));
+  app.post('/api/products', requireStaff, async (req, res) => res.status(201).json(await saveProduct(repo, null, req.body)));
+  app.put('/api/products/:id', requireStaff, async (req, res) => res.json(await saveProduct(repo, req.params.id, req.body)));
+  app.get('/api/agent-profile', requireStaff, async (_req, res) => res.json(await getAgentProfile(repo)));
+  app.put('/api/agent-profile', requireStaff, async (req, res) => res.json(await saveAgentProfile(repo, req.body)));
+  app.get('/api/customer-follow-ups', requireStaff, async (_req, res) => res.json(await listFollowUps(repo)));
+  app.put('/api/customer-follow-ups/:id', requireStaff, async (req, res) => res.json(await saveFollowUp(repo, req.params.id, req.body?.status)));
+
   // ปุ่ม "ส่งใหม่" ในหน้าสถานะงาน
   app.post('/api/calls/:id/push', requireStaff, async (req, res) => {
     res.json(await pushToLine(repo, line, req.params.id));

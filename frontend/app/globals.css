@@ -77,6 +77,10 @@ a { color: inherit; }
 /* ---------- App layout ---------- */
 .layout { display: flex; flex-wrap: wrap; min-height: 100vh; }
 .main { flex: 999 1 560px; min-width: 0; padding: 32px clamp(20px, 3vw, 40px) 48px; display: flex; flex-direction: column; gap: 24px; }
+.workspace-main { flex: 1 1 0; min-width: 0; }
+.workspace-topbar { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px clamp(16px, 3vw, 40px); border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 13px; }
+.workspace-topbar strong { color: var(--ink); }
+.sidebar:has(+ .workspace-main) { overflow-y: auto; }
 .split { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .split > :first-child { flex: 3 1 520px; min-width: 0; }
 .split > :nth-child(2) { flex: 2 1 360px; min-width: 0; }
@@ -111,6 +115,7 @@ a { color: inherit; }
 .logout-btn:hover { background: var(--night-3); color: #FFFFFF; }
 
 @media (max-width: 760px) {
+  .workspace-main { flex-basis: 100%; }
   .sidebar { max-width: none; flex-basis: 100%; padding: 16px; gap: 14px; }
   .nav-label, .bot-card { display: none; }
   .nav-list { flex-direction: row; flex-wrap: wrap; }
@@ -467,6 +472,24 @@ a { color: inherit; }
 .customer-lookup-body { display: grid; gap: 10px; padding: 12px; }
 .customer-lookup-body .quota-box { padding: 10px 12px; }
 .customer-history-cell { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.phonebook { display: grid; grid-template-columns: minmax(190px, 25%) minmax(0, 1fr); }
+.phonebook-list { display: flex; flex-direction: column; max-height: 650px; overflow: auto; border-right: 1px solid var(--line); padding: 8px; }
+.phonebook-entry { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; padding: 10px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--ink); cursor: pointer; }
+.phonebook-entry span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.phonebook-entry strong { overflow-wrap: anywhere; }
+.phonebook-entry:hover,.phonebook-entry[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--line); }
+.phonebook-detail { min-width: 0; min-height: 260px; }
+.phonebook-detail .drawer { width: 100%; max-height: 710px; box-shadow: none; }
+.customer-sales-board { padding: 12px; }
+.sales-customer { width: 100%; border: 0; text-align: left; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.sales-customer:hover { background: var(--gold-soft); }
+.agent-profile-form { max-width: 850px; }
+.product-description { max-width: 420px; overflow-wrap: anywhere; }
+.catalog-note { padding: 12px 20px; }
+@media (max-width: 760px) {
+  .phonebook { grid-template-columns: minmax(0, 1fr); }
+  .phonebook-list { max-height: 240px; border-right: 0; border-bottom: 1px solid var(--line); }
+}
 .drawer-backdrop { position: fixed; inset: 0; z-index: 30; background: rgba(18, 20, 23, 0.45); display: flex; justify-content: flex-end; }
 .drawer { width: min(480px, 100%); height: 100%; background: var(--surface); display: flex; flex-direction: column; box-shadow: var(--shadow-lg); }
 .drawer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 22px 24px; border-bottom: 1px solid var(--line-soft); }

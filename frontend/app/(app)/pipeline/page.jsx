@@ -4,8 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { useData } from '@/lib/store.jsx';
 import { CustomerTag, StageTracker } from '@/components/ui.jsx';
 import { AlertIcon, ChatIcon, CopyIcon, PhoneIcon, RefreshIcon, SearchIcon } from '@/components/Icons.jsx';
-import { DEMO_LINE_QUOTA, callerName, formatDate, formatTime, initialOf } from '@/lib/format.js';
+import { BANGKOK_TIME_ZONE, DEMO_LINE_QUOTA, bangkokDay, bangkokStart, callerName, formatDate, formatTime, initialOf } from '@/lib/format.js';
 import { BACKEND_URL, isDemoMode, supabase } from '@/lib/supabase.js';
+import { readCallHistory } from '@/lib/call-history.js';
 
 const COLUMNS = [
   { key: 'received', title: 'รับสายแล้ว', sub: 'กำลังถอดความ', tone: 'busy' },
@@ -22,8 +23,12 @@ const DEMO_NORMAL_QUOTA = {
   groupMembers: DEMO_LINE_QUOTA.groupMembers,
 };
 
-const TIME_ZONE = 'Asia/Bangkok';
-const dateKey = new Intl.DateTimeFormat('sv-SE', { timeZone: TIME_ZONE });
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function mondayOf(day) {
+  const utcDay = new Date(day);
+  return new Date(utcDay.getTime() - ((utcDay.getUTCDay() + 6) % 7) * DAY_MS).toISOString().slice(0, 10);
+}
 
 export default function PipelinePage() {
   const { calls, customers, retryPush } = useData();
@@ -31,6 +36,7 @@ export default function PipelinePage() {
   const [query, setQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [history, setHistory] = useState({ key: '', calls: [], error: '' });
   const [lineStatus, setLineStatus] = useState({ loading: true, data: null, error: '' });
   const [refreshStatus, setRefreshStatus] = useState(0);
   const [simulateQuotaFull, setSimulateQuotaFull] = useState(false);
@@ -38,24 +44,53 @@ export default function PipelinePage() {
   const [selectedCallId, setSelectedCallId] = useState(null);
   const [notice, setNotice] = useState(null);
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
-  const today = dateKey.format(Date.now());
+  const today = bangkokDay();
+  const month = today.slice(0, 7);
+  const monthStart = bangkokStart(month + '-01');
+  const from = range === 'today' ? today : range === 'week' ? mondayOf(today) : range === 'custom' ? fromDate : '';
+  const to = range === 'custom' ? toDate : today;
   const invalidRange = range === 'custom' && fromDate && toDate && fromDate > toDate;
+  const needsDate = range === 'custom' && !fromDate && !toDate;
+  const needsHistory = !isDemoMode && !invalidRange && (
+    (range === 'custom' && (fromDate || toDate) && (!from || bangkokStart(from) < monthStart)) ||
+    (range === 'week' && bangkokStart(from) < monthStart)
+  );
+  const historyFrom = needsHistory && from ? bangkokStart(from) : '';
+  const historyUntil = needsHistory && to
+    ? new Date(Math.min(Date.parse(monthStart), Date.parse(bangkokStart(to)) + DAY_MS)).toISOString()
+    : monthStart;
+  const historyKey = needsHistory ? `${historyFrom}/${historyUntil}` : '';
+
+  useEffect(() => {
+    if (!historyKey) return;
+    const controller = new AbortController();
+    async function loadHistory() {
+      try {
+        const result = await readCallHistory({ from: historyFrom, until: historyUntil, signal: controller.signal });
+        if (!controller.signal.aborted) setHistory({ key: historyKey, calls: result, error: '' });
+      } catch (err) {
+        if (!controller.signal.aborted) setHistory({ key: historyKey, calls: [], error: err.message || 'โหลดประวัติสายไม่สำเร็จ' });
+      }
+    }
+    loadHistory();
+    return () => controller.abort();
+  }, [historyKey, historyFrom, historyUntil]);
+
   const list = useMemo(() => {
-    if (invalidRange) return [];
-    const allCalls = simulatedCall ? [simulatedCall, ...calls] : calls;
+    if (invalidRange || needsDate) return [];
+    const matchesHistory = historyKey && history.key === historyKey;
+    const byId = new Map([...(matchesHistory ? history.calls : []), ...calls].map((call) => [call.id, call]));
+    if (simulatedCall) byId.set(simulatedCall.id, simulatedCall);
     const search = query.trim().normalize('NFC').toLocaleLowerCase('th');
-    const month = today.slice(0, 7);
-    const start = range === 'today' ? today : range === 'custom' ? fromDate : '';
-    const end = range === 'today' ? today : range === 'custom' ? toDate : '';
-    return allCalls.filter((call) => {
+    return [...byId.values()].filter((call) => {
       const timestamp = Date.parse(call.started_at);
       if (!Number.isFinite(timestamp)) return false;
-      const day = dateKey.format(timestamp);
+      const day = bangkokDay(timestamp);
       if (range === 'month' && !day.startsWith(month)) return false;
-      if ((start && day < start) || (end && day > end)) return false;
+      if ((from && day < from) || (to && day > to)) return false;
       return !search || callerName(call, customerById.get(call.customer_id)).normalize('NFC').toLocaleLowerCase('th').includes(search);
-    });
-  }, [calls, customerById, fromDate, invalidRange, query, range, simulatedCall, toDate, today]);
+    }).sort((a, b) => b.started_at.localeCompare(a.started_at));
+  }, [calls, customerById, from, history, historyKey, invalidRange, month, needsDate, query, range, simulatedCall, to]);
 
   useEffect(() => {
     let active = true;
@@ -170,7 +205,7 @@ export default function PipelinePage() {
     }
   }
 
-  function retryCall(call) {
+  async function retryCall(call) {
     if (simulatedCall?.id === call.id) {
       if (quotaFull) {
         setNotice({ ok: false, text: 'โควตา LINE เต็มอยู่ ลูกค้าต้องเติมโควตาก่อนจึงจะส่งสรุปได้' });
@@ -179,7 +214,8 @@ export default function PipelinePage() {
       setSimulatedCall((current) => ({ ...current, stage: 'sent', line_error: null }));
       return;
     }
-    retryPush(call.id);
+    const result = await retryPush(call.id);
+    if (result) setHistory((current) => ({ ...current, calls: current.calls.map((row) => row.id === call.id ? { ...row, ...result } : row) }));
   }
 
   return (
@@ -250,6 +286,7 @@ export default function PipelinePage() {
         </label>
         <div className="pills" role="group" aria-label="ช่วงเวลา">
           <button type="button" className={'pill' + (range === 'today' ? ' active' : '')} aria-pressed={range === 'today'} onClick={() => setRange('today')}>วันนี้</button>
+          <button type="button" className={'pill' + (range === 'week' ? ' active' : '')} aria-pressed={range === 'week'} onClick={() => setRange('week')}>สัปดาห์นี้</button>
           <button type="button" className={'pill' + (range === 'month' ? ' active' : '')} aria-pressed={range === 'month'} onClick={() => setRange('month')}>เดือนนี้</button>
           <button type="button" className={'pill' + (range === 'custom' ? ' active' : '')} aria-pressed={range === 'custom'} onClick={() => setRange('custom')}>เลือกช่วงวันที่</button>
         </div>
@@ -268,6 +305,12 @@ export default function PipelinePage() {
       </section>
       {invalidRange ? (
         <p id="pipeline-date-error" className="form-error" role="alert">วันที่สิ้นสุดต้องตรงกับหรืออยู่หลังวันที่เริ่มต้น</p>
+      ) : needsDate ? (
+        <p className="muted small" role="status">เลือกวันเริ่มต้นหรือวันสิ้นสุดเพื่อดูสายย้อนหลัง</p>
+      ) : historyKey && history.key !== historyKey ? (
+        <p className="muted small" role="status">กำลังโหลดประวัติสาย…</p>
+      ) : historyKey && history.error ? (
+        <p className="form-error" role="alert">{history.error}</p>
       ) : list.length === 0 && (
         <p className="muted small" role="status">ไม่พบสายตามตัวกรองที่เลือก</p>
       )}
@@ -308,7 +351,7 @@ export default function PipelinePage() {
                         <span className={'avatar avatar-sm ' + (c.customer_type === 'new' ? 'avatar-new' : 'avatar-old')} aria-hidden="true">{initialOf(name)}</span>
                         <div className="kanban-card-title">
                           <strong>{name}</strong>
-                          <span>{dateKey.format(new Date(c.started_at)) === today ? '' : formatDate(c.started_at, TIME_ZONE) + ' · '}{formatTime(c.started_at, TIME_ZONE)} น.</span>
+                          <span>{bangkokDay(Date.parse(c.started_at)) === today ? '' : formatDate(c.started_at, BANGKOK_TIME_ZONE) + ' · '}{formatTime(c.started_at, BANGKOK_TIME_ZONE)} น.</span>
                         </div>
                       </div>
                       <div className="kanban-tags">
@@ -358,7 +401,7 @@ function CallModal({ call, customer, onClose, onCopy }) {
       <section className="modal card" style={{ maxWidth: 720, maxHeight: '90vh', overflowY: 'auto' }} role="dialog" aria-modal="true" aria-labelledby="call-modal-title" onClick={(e) => e.stopPropagation()}>
         <header className="drawer-head">
           <div>
-            <span className="eyebrow">รายละเอียดสาย · {formatTime(call.started_at, TIME_ZONE)} น.</span>
+            <span className="eyebrow">รายละเอียดสาย · {formatTime(call.started_at, BANGKOK_TIME_ZONE)} น.</span>
             <h2 id="call-modal-title">{name}</h2>
           </div>
           <button type="button" className="icon-btn" aria-label="ปิดรายละเอียดสาย" onClick={onClose}>×</button>

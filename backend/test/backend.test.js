@@ -370,7 +370,7 @@ test('Botnoi webhook แปลงผล Analysis เป็นรายละเ�
   } finally { server.close(); }
 });
 
-test('MCP tools/list คืนรายชื่อ Tool ครบ 3 ตัว และตรวจ x-api-key', async () => {
+test('MCP tools/list คืนรายชื่อเครื่องมือทั้งหมดและตรวจ x-api-key', async () => {
   const { server, req } = await startApp();
   try {
     const unauthorized = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { 'x-api-key': 'wrong' });
@@ -380,12 +380,48 @@ test('MCP tools/list คืนรายชื่อ Tool ครบ 3 ตัว �
     assert.equal(res.status, 200);
     const data = await res.json();
     const names = data.result.tools.map((t) => t.name);
-    assert.deepEqual(names, ['lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
+    assert.deepEqual(names, ['get_agent_profile', 'search_products', 'lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
 
     const getRes = await req('GET', '/api/mcp');
     assert.equal(getRes.status, 200);
     const getData = await getRes.json();
-    assert.equal(getData.tools.length, 3);
+    assert.deepEqual(getData.tools.map((tool) => tool.name), names);
+  } finally { server.close(); }
+});
+
+test('staff จัดการสินค้า และ MCP ค้นได้เฉพาะสินค้าที่เปิดใช้งาน', async () => {
+  const { server, req } = await startApp();
+  try {
+    const input = { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: 'ผิวขัดเงา', enabled: true };
+    const created = await req('POST', '/api/products', input);
+    assert.equal(created.status, 201);
+    const product = await created.json();
+    const search = async () => {
+      const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: {
+        name: 'search_products', arguments: { query: 'แกรนิต ขัดเงา' },
+      } });
+      return JSON.parse((await res.json()).result.content[0].text).products;
+    };
+    assert.deepEqual((await search()).map(({ id }) => id), [product.id]);
+    assert.equal((await req('PUT', `/api/products/${product.id}`, { ...input, enabled: false })).status, 200);
+    assert.deepEqual(await search(), []);
+    assert.equal((await (await req('GET', '/api/products')).json())[0].enabled, false);
+    assert.equal((await req('POST', '/api/products', { ...input, name: '' })).status, 400);
+  } finally { server.close(); }
+});
+
+test('MCP อ่านโปรไฟล์ที่พนักงานบันทึก และสถานะฝ่ายขายบันทึกแยกจากสถานะสาย', async () => {
+  const { server, req, repo } = await startApp();
+  try {
+    const profile = { greeting: 'สวัสดีค่ะ', persona: 'สุภาพ', instructions: 'ถามรายละเอียดทีละข้อ' };
+    assert.equal((await req('PUT', '/api/agent-profile', profile)).status, 200);
+    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'get_agent_profile' } });
+    assert.deepEqual(JSON.parse((await res.json()).result.content[0].text), profile);
+    const customer = await repo.ensureCustomer({ name: 'ลูกค้าทดสอบ', phone: '+66809999999' });
+    const url = `/api/customer-follow-ups/${customer.id}`;
+    assert.equal((await req('PUT', url, { status: 'sent' })).status, 400);
+    assert.equal((await req('PUT', url, { status: 'quoted' })).status, 200);
+    assert.deepEqual(await (await req('GET', '/api/customer-follow-ups')).json(), { [customer.id]: 'quoted' });
   } finally { server.close(); }
 });
 

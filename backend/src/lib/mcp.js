@@ -1,7 +1,18 @@
 import { normalizePhone } from './phone.js';
 import { lookupCaller, submitCallRecord } from './pipeline.js';
+import { getAgentProfile, searchProducts } from './sales.js';
 
 export const MCP_TOOLS = [
+  {
+    name: 'get_agent_profile',
+    description: 'อ่านคำทักทาย บุคลิก และคำสั่งเสริมที่ตั้งจากหน้า AI Agent เรียกหนึ่งครั้งต่อสาย ช่องว่างใช้ค่าของ Botnoi',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'search_products',
+    description: 'ค้นแค็ตตาล็อกสินค้าที่เปิดใช้งาน ใช้ชื่อ ชนิด หรือสเปกสั้น ๆ เป็นคำค้น ใช้ข้อมูลผลค้นหาโดยไม่เดาสต๊อกหรือราคา',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+  },
   {
     name: 'lookup_customer',
     description: 'ค้นหาข้อมูลลูกค้าจากเบอร์โทร เพื่อให้บอททักชื่อลูกค้าเก่าได้ทันทีตอนรับสาย',
@@ -70,6 +81,9 @@ export const MCP_TOOLS = [
 ];
 
 async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
+  if (name === 'get_agent_profile') return getAgentProfile(repo);
+  if (name === 'search_products') return { products: await searchProducts(repo, args.query) };
+
   if (name === 'lookup_customer') {
     const { phone, customer } = await lookupCaller(repo, args.phone);
     if (!phone) throw new Error('phone ไม่ถูกต้อง');

@@ -7,7 +7,12 @@ import { formatPhone, normalizePhone } from '@/lib/phone.js';
 import { formatDate, formatTime, durationSec, formatDuration } from '@/lib/format.js';
 import { CopyIcon, DownloadIcon, EditIcon, PhoneIcon, SearchIcon, TrashIcon, UploadIcon, UserPlusIcon, XIcon } from '@/components/Icons.jsx';
 import { StageBadge } from '@/components/ui.jsx';
-import { isDemoMode, supabase } from '@/lib/supabase.js';
+import { isDemoMode } from '@/lib/supabase.js';
+import { readDemoValue, staffRequest } from '@/lib/staff.js';
+import { readCallHistory } from '@/lib/call-history.js';
+
+const FOLLOW_UP_STORAGE = 'nong-hinon-demo-follow-ups';
+const FOLLOW_UP_LABELS = { untracked: 'ยังไม่กำหนด', received: 'รับเรื่องแล้ว', pending: 'รอติดต่อกลับ', quoted: 'ส่งใบเสนอราคาแล้ว' };
 
 // ไฟล์ตัวอย่างสำหรับกรอกรายชื่อลูกค้า (มี BOM ให้ Excel อ่านภาษาไทยถูก)
 function downloadTemplate() {
@@ -50,8 +55,23 @@ export default function Customers() {
   const [message, setMessage] = useState(null);
   const [importing, setImporting] = useState(false);
   const [viewingId, setViewingId] = useState(null);
+  const [view, setView] = useState('phonebook');
+  const [followUps, setFollowUps] = useState(null);
+  const [followUpFilter, setFollowUpFilter] = useState('');
   const [callerPhone, setCallerPhone] = useState('');
   const fileRef = useRef(null);
+
+  useEffect(() => {
+    if (isDemoMode) {
+      setFollowUps(readDemoValue(FOLLOW_UP_STORAGE, {}));
+      return;
+    }
+    const controller = new AbortController();
+    staffRequest('/api/customer-follow-ups', { signal: controller.signal })
+      .then(setFollowUps)
+      .catch((err) => { if (!controller.signal.aborted) setMessage({ ok: false, text: `โหลดสถานะฝ่ายขายไม่สำเร็จ · ${err.message}` }); });
+    return () => controller.abort();
+  }, []);
 
   const callStats = useMemo(() => {
     const m = new Map();
@@ -70,6 +90,7 @@ export default function Customers() {
     const qDigits = q.replace(/\D/g, '');
     return customers.filter((c) => {
       if (onlyCalled && !callStats.has(c.id)) return false;
+      if (followUpFilter && (followUps?.[c.id] ?? 'untracked') !== followUpFilter) return false;
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
@@ -77,7 +98,7 @@ export default function Customers() {
         (qDigits && formatPhone(c.phone).replace(/\D/g, '').includes(qDigits))
       );
     });
-  }, [customers, query, onlyCalled, callStats]);
+  }, [customers, query, onlyCalled, callStats, followUpFilter, followUps]);
 
   const normalizedCallerPhone = normalizePhone(callerPhone);
   const callerPhoneDigits = normalizedCallerPhone.replace(/\D/g, '').length;
@@ -85,7 +106,32 @@ export default function Customers() {
   const matchedCaller = callerPhoneComplete
     ? customers.find((c) => normalizePhone(c.phone) === normalizedCallerPhone)
     : null;
-  const viewingCustomer = customers.find((customer) => customer.id === viewingId);
+  const viewingCustomer = view === 'phonebook'
+    ? rows.find((customer) => customer.id === viewingId) ?? rows[0]
+    : customers.find((customer) => customer.id === viewingId);
+
+  async function saveStatus(id, status) {
+    if (isDemoMode) {
+      const next = { ...followUps, [id]: status };
+      localStorage.setItem(FOLLOW_UP_STORAGE, JSON.stringify(next));
+      setFollowUps(next);
+      return;
+    }
+    const result = await staffRequest(`/api/customer-follow-ups/${id}`, { method: 'PUT', body: { status } });
+    setFollowUps((current) => ({ ...current, [id]: result.status }));
+  }
+
+  const detail = viewingCustomer && (
+    <CustomerDetail key={viewingCustomer.id}
+      customer={viewingCustomer}
+      calls={calls.filter((call) => call.customer_id === viewingCustomer.id)}
+      followUp={followUps ? followUps[viewingCustomer.id] ?? 'untracked' : null}
+      saveStatus={(status) => saveStatus(viewingCustomer.id, status)}
+      onClose={view === 'phonebook' ? null : () => setViewingId(null)}
+      onEdit={setEditing}
+      onDelete={handleDelete}
+    />
+  );
 
   async function handleFile(file) {
     if (!file || importing) return;
@@ -188,7 +234,7 @@ export default function Customers() {
         </div>
       )}
 
-      <section className="card" aria-label="ตารางลูกค้า">
+      <section className="card" aria-label="รายชื่อลูกค้า">
         <div className="toolbar">
           <label className="search">
             <SearchIcon />
@@ -199,7 +245,55 @@ export default function Customers() {
             <button type="button" className={'pill' + (!onlyCalled ? ' active' : '')} aria-pressed={!onlyCalled} onClick={() => setOnlyCalled(false)}>ทั้งหมด</button>
             <button type="button" className={'pill' + (onlyCalled ? ' active' : '')} aria-pressed={onlyCalled} onClick={() => setOnlyCalled(true)}>โทรเข้าเดือนนี้</button>
           </div>
+          <label className="input-group">
+            <span className="sr-only">สถานะฝ่ายขาย</span>
+            <select disabled={!followUps} value={followUpFilter} onChange={(e) => setFollowUpFilter(e.target.value)}>
+              <option value="">ทุกสถานะฝ่ายขาย</option>
+              {Object.entries(FOLLOW_UP_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <div className="pills" role="group" aria-label="มุมมองลูกค้า">
+            <button type="button" className={'pill' + (view === 'phonebook' ? ' active' : '')} aria-pressed={view === 'phonebook'} onClick={() => setView('phonebook')}>สมุดรายชื่อ</button>
+            <button type="button" className={'pill' + (view === 'table' ? ' active' : '')} aria-pressed={view === 'table'} onClick={() => { setViewingId(null); setView('table'); }}>ตาราง</button>
+            <button type="button" disabled={!followUps} className={'pill' + (view === 'sales' ? ' active' : '')} aria-pressed={view === 'sales'} onClick={() => { setViewingId(null); setView('sales'); }}>บอร์ดฝ่ายขาย</button>
+          </div>
         </div>
+        {view === 'phonebook' ? (
+          <div className="phonebook">
+            <div className="phonebook-list">
+              {!rows.length && <p className="empty">{loading ? 'กำลังโหลด…' : 'ไม่พบลูกค้า'}</p>}
+              {rows.map((customer) => (
+                <button key={customer.id} type="button" className="phonebook-entry" aria-pressed={customer.id === viewingCustomer?.id} onClick={() => setViewingId(customer.id)}>
+                  <span><strong>{customer.name}</strong><span className="muted small">{customer.company || formatPhone(customer.phone)}</span></span>
+                  {followUps?.[customer.id] && followUps[customer.id] !== 'untracked' && <span className="chip">{FOLLOW_UP_LABELS[followUps[customer.id]]}</span>}
+                </button>
+              ))}
+            </div>
+            <div className="phonebook-detail">{detail}</div>
+          </div>
+        ) : view === 'sales' ? (
+          <div className="kanban customer-sales-board">
+            {Object.entries(FOLLOW_UP_LABELS)
+              .filter(([key]) => !followUpFilter || followUpFilter === key)
+              .map(([key, label]) => {
+                const items = rows.filter(({ id }) => (followUps[id] ?? 'untracked') === key);
+                return (
+                  <section className="kanban-col" key={key} aria-label={label}>
+                    <header className="kanban-head"><h2>{label}</h2><span className="kanban-count">{items.length}</span></header>
+                    <div className="kanban-body">
+                      {!items.length && <p className="kanban-empty">ไม่มีลูกค้า</p>}
+                      {items.map((customer) => (
+                        <button className="kanban-card sales-customer" type="button" key={customer.id} onClick={() => setViewingId(customer.id)}>
+                          <strong>{customer.name}</strong>
+                          <span className="muted small">{customer.company || formatPhone(customer.phone)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+          </div>
+        ) : (
         <div className="scroll-x">
           <table className="table">
             <thead>
@@ -244,17 +338,10 @@ export default function Customers() {
             </tbody>
           </table>
         </div>
+        )}
       </section>
 
-      {viewingCustomer && (
-        <CustomerDrawer
-          key={viewingCustomer.id}
-          customer={viewingCustomer}
-          calls={calls.filter((k) => k.customer_id === viewingId)}
-          onClose={() => setViewingId(null)}
-          onEdit={(c) => { setViewingId(null); setEditing(c); }}
-        />
-      )}
+      {view !== 'phonebook' && !editing && detail}
 
       {editing && (
         <CustomerForm
@@ -330,40 +417,30 @@ function CustomerForm({ initial, onCancel, onSave }) {
   );
 }
 
-function CustomerDrawer({ customer, calls, onClose, onEdit }) {
+function CustomerDetail({ customer, calls, followUp, saveStatus, onClose, onEdit, onDelete }) {
   const [remoteCalls, setRemoteCalls] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [statusError, setStatusError] = useState('');
 
   useEffect(() => {
-    let active = true;
-    setRemoteCalls([]);
-    setHistoryError('');
-    if (isDemoMode) return () => { active = false; };
-    if (!supabase) {
-      setHistoryError('ยังไม่ได้ตั้งค่าฐานข้อมูล Supabase');
-      return () => { active = false; };
-    }
-
+    if (isDemoMode) return;
+    const controller = new AbortController();
     async function loadHistory() {
       setHistoryLoading(true);
       try {
-        const { data, error } = await supabase
-          .from('calls')
-          .select('*')
-          .eq('customer_id', customer.id)
-          .order('started_at', { ascending: false });
-        if (error) throw new Error(error.message);
-        if (active) setRemoteCalls(data || []);
+        const data = await readCallHistory({ customerId: customer.id, signal: controller.signal });
+        if (!controller.signal.aborted) setRemoteCalls(data);
       } catch (error) {
-        if (active) setHistoryError(error.message || 'โหลดประวัติการโทรไม่สำเร็จ');
+        if (!controller.signal.aborted) setHistoryError(error.message || 'โหลดประวัติการโทรไม่สำเร็จ');
       } finally {
-        if (active) setHistoryLoading(false);
+        if (!controller.signal.aborted) setHistoryLoading(false);
       }
     }
     loadHistory();
-    return () => { active = false; };
+    return () => controller.abort();
   }, [customer.id]);
 
   const allCalls = useMemo(() => {
@@ -381,10 +458,21 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
     }
   }
 
-  return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+  async function updateStatus(status) {
+    setStatusError('');
+    setStatusSaving(true);
+    try {
+      await saveStatus(status);
+    } catch (err) {
+      setStatusError(err.message);
+    } finally {
+      setStatusSaving(false);
+    }
+  }
+
+  const panel = (
+      <aside className="drawer" role={onClose ? 'dialog' : undefined} aria-modal={onClose ? true : undefined} aria-labelledby="drawer-title" onClick={(e) => { if (onClose) e.stopPropagation(); }} onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose?.();
       }}>
         <header className="drawer-head">
           <div className="name-cell">
@@ -394,7 +482,7 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
               <span className="muted">{customer.company || 'ไม่ระบุบริษัท'}</span>
             </div>
           </div>
-          <button type="button" className="icon-btn" aria-label="ปิด" onClick={onClose} autoFocus><XIcon /></button>
+          {onClose && <button type="button" className="icon-btn" aria-label="ปิด" onClick={onClose} autoFocus><XIcon /></button>}
         </header>
 
         <div className="drawer-body">
@@ -410,6 +498,15 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
           </div>
           {copyStatus && <p className="muted small" role="status">{copyStatus}</p>}
           {customer.note && <p className="summary">{customer.note}</p>}
+          {followUp && (
+            <label className="input-group">
+              สถานะฝ่ายขาย
+              <select value={followUp} disabled={statusSaving} onChange={(e) => updateStatus(e.target.value)}>
+                {Object.entries(FOLLOW_UP_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          {statusError && <p className="form-error" role="alert">{statusError}</p>}
 
           <span className="section-label">ประวัติการโทร</span>
           {historyError && <p className="form-error" role="alert">{historyError}</p>}
@@ -437,9 +534,10 @@ function CustomerDrawer({ customer, calls, onClose, onEdit }) {
 
         <footer className="drawer-foot">
           <button type="button" className="btn btn-outline" onClick={() => onEdit(customer)}><EditIcon />แก้ไขข้อมูล</button>
+          {!onClose && <button type="button" className="icon-btn" aria-label={`ลบ ${customer.name}`} onClick={() => onDelete(customer)}><TrashIcon /></button>}
           <a className="btn btn-dark" href={`tel:${customer.phone}`}><PhoneIcon />โทรหาลูกค้า</a>
         </footer>
       </aside>
-    </div>
   );
+  return onClose ? <div className="drawer-backdrop" onClick={onClose}>{panel}</div> : panel;
 }

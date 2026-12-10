@@ -25,6 +25,17 @@ export function isToday(iso) {
   return new Date(iso).toDateString() === new Date().toDateString();
 }
 
+export const BANGKOK_TIME_ZONE = 'Asia/Bangkok';
+const bangkokDate = new Intl.DateTimeFormat('sv-SE', { timeZone: BANGKOK_TIME_ZONE });
+
+export function bangkokDay(timestamp = Date.now()) {
+  return bangkokDate.format(timestamp);
+}
+
+export function bangkokStart(day) {
+  return new Date(`${day}T00:00:00+07:00`).toISOString();
+}
+
 // ชื่อที่ใช้แสดง: จากรายชื่อลูกค้า ถ้าไม่มีใช้จากข้อมูลที่บอทเก็บได้
 export function callerName(call, customer) {
   return customer?.name || call.caller_name || 'ไม่ทราบชื่อ';
