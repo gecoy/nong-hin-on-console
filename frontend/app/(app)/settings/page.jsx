@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
 import { ChatIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
+import LineGroupChat from '@/components/LineGroupChat.jsx';
 import { LINE_TEXT_LIMIT } from '@/lib/format.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
@@ -182,6 +183,10 @@ export default function SettingsPage() {
             )}
             {!checking && !statusError && !lineReady && <p className="hint">ทีมงานจะช่วยเชื่อม LINE OA และทดสอบกับกลุ่มที่คุณเลือกก่อนเริ่มใช้งาน</p>}
           </section>
+
+          {lineStatus && 'chatGroup' in lineStatus && (
+            <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
+          )}
 
           <section className="card settings-card settings-forwarding" aria-labelledby="forwarding-title">
             <div className="settings-head">

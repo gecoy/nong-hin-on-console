@@ -31,25 +31,32 @@ export function explainLineError(status, body = {}) {
 
 // ตัวเรียก LINE Messaging API — รับ fetch เข้ามาได้เพื่อใช้ทดสอบ
 export function createLineClient({ accessToken, fetchImpl = fetch }) {
-  async function call(method, path, body) {
+  async function call(method, path, body, headers = {}) {
     const res = await fetchImpl(API + path, {
       method,
-      headers: { Authorization: `Bearer ${accessToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${accessToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, acceptedRequestId: res.headers.get('x-line-accepted-request-id') };
   }
 
   return {
     configured: Boolean(accessToken),
 
-    async pushText(to, text) {
-      const r = await call('POST', '/v2/bot/message/push', { to, messages: [{ type: 'text', text }] });
+    async pushText(to, text, retryKey) {
+      const headers = retryKey ? { 'X-Line-Retry-Key': retryKey } : undefined;
+      const r = await call('POST', '/v2/bot/message/push', { to, messages: [{ type: 'text', text }] }, headers);
+      if (retryKey && r.status === 409 && r.acceptedRequestId) return { ok: true };
       if (!r.ok) return { ok: false, error: explainLineError(r.status, r.data) };
       return { ok: true };
+    },
+
+    async getGroupName(groupId) {
+      const result = await call('GET', `/v2/bot/group/${encodeURIComponent(groupId)}/summary`);
+      return result.ok ? result.data.groupName : null;
     },
 
     // โควตาข้อความของเดือนนี้ + จำนวนสมาชิกในกลุ่ม (ส่งเข้ากลุ่ม 1 ครั้ง นับตามจำนวนสมาชิก)

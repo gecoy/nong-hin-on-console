@@ -243,6 +243,12 @@ a { color: inherit; }
 .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .settings-stack { display: grid; gap: 20px; min-width: 0; }
 .settings-retry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.line-chat-history { display: grid; gap: 10px; max-height: 340px; overflow: auto; padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.line-chat-entry { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; padding: 9px 12px; max-width: 88%; width: fit-content; border-radius: 10px; background: var(--surface); }
+.line-chat-entry.outgoing { justify-self: end; background: var(--gold-soft); }
+.line-chat-entry span, .line-chat-entry time { font-size: 12px; color: var(--muted); }
+.line-chat-entry p { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.line-chat-compose { display: grid; gap: 8px; }
 @media (max-width: 950px) {
   .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .settings-stack { display: contents; }

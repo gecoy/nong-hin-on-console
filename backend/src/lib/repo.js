@@ -31,6 +31,17 @@ export function createSupabaseRepo(url, serviceKey) {
     )) || [],
     getSetting: async (key) => (await one(db.from('settings').select('value').eq('key', key).maybeSingle()))?.value ?? null,
     setSetting: (key, value) => one(db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
+    async rememberLineMessage(row) {
+      const created = await one(db.from('line_chat_messages')
+        .upsert(row, { onConflict: 'id', ignoreDuplicates: true }).select().maybeSingle());
+      return created ?? one(db.from('line_chat_messages').select('*').eq('id', row.id).single());
+    },
+    unsendLineMessage: (row) => one(db.from('line_chat_messages').upsert(row, { onConflict: 'id' })),
+    markLineMessageDelivered: (id) => one(db.from('line_chat_messages').update({ delivered: true }).eq('id', id)),
+    listLineMessages: (groupId) => one(db.from('line_chat_messages')
+      .select('id,direction,body,occurred_at').eq('group_id', groupId).eq('delivered', true)
+      .not('body', 'is', null).order('occurred_at', { ascending: false })
+      .order('id', { ascending: false }).limit(50)),
     // ตรวจ token ของพนักงานที่ล็อกอินจากหน้าเว็บ
     getUserFromToken: async (token) => (await db.auth.getUser(token)).data?.user ?? null,
   };
@@ -40,6 +51,7 @@ export function createMemoryRepo(seed = {}) {
   const customers = [...(seed.customers || [])];
   const calls = new Map();
   const settings = new Map(Object.entries(seed.settings || {}));
+  const lineMessages = new Map();
   return {
     kind: 'memory',
     async findCustomerByPhone(phone) { return customers.find((c) => c.phone === phone) || null; },
@@ -72,6 +84,19 @@ export function createMemoryRepo(seed = {}) {
     },
     async getSetting(key) { return settings.has(key) ? settings.get(key) : null; },
     async setSetting(key, value) { settings.set(key, value); },
+    async rememberLineMessage(row) {
+      if (!lineMessages.has(row.id)) lineMessages.set(row.id, { delivered: true, ...row });
+      return { ...lineMessages.get(row.id) };
+    },
+    async unsendLineMessage(row) { lineMessages.set(row.id, { delivered: true, ...row }); },
+    async markLineMessageDelivered(id) { lineMessages.get(id).delivered = true; },
+    async listLineMessages(groupId) {
+      return Array.from(lineMessages.values())
+        .filter(({ group_id, delivered, body }) => group_id === groupId && delivered && body !== null)
+        .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id.localeCompare(a.id))
+        .slice(0, 50)
+        .map(({ id, direction, body, occurred_at }) => ({ id, direction, body, occurred_at }));
+    },
     // โหมดหน่วยความจำไม่มีระบบล็อกอิน ถือว่าเป็นพนักงานเดโม
     async getUserFromToken() { return { id: 'demo', email: 'demo@local' }; },
   };

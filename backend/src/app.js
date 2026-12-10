@@ -5,6 +5,7 @@ import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
 import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript, submitCallRecord } from './lib/pipeline.js';
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
+import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
@@ -43,6 +44,10 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
     req.user = user;
     next();
   };
+  const requireLineChatAdmin = (req, _res, next) => {
+    if (!isLineChatAdmin(req.user)) throw httpError(403, 'บัญชีนี้ไม่มีสิทธิ์ใช้แชทกลุ่ม LINE');
+    next();
+  };
 
   // ---------- LINE Webhook (ต้องใช้ body ดิบเพื่อตรวจลายเซ็น) ----------
   app.post('/api/line/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
@@ -50,7 +55,8 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
       return res.status(401).json({ error: 'ลายเซ็น LINE ไม่ถูกต้อง' });
     }
     const payload = JSON.parse(req.body.toString('utf8') || '{}');
-    for (const ev of payload.events || []) {
+    const events = payload.events || [];
+    for (const ev of events) {
       // เชิญบอทเข้ากลุ่ม หรือมีข้อความในกลุ่ม → จำ Group ID ไว้ส่งสรุป
       if (ev.source?.type === 'group' && ev.source.groupId && ['join', 'message', 'memberJoined'].includes(ev.type)) {
         await repo.setSetting('line_group_id', ev.source.groupId);
@@ -59,7 +65,8 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
         await repo.setSetting('line_group_id', null);
       }
     }
-    res.json({ ok: true }); // LINE ต้องได้ 200 เสมอเมื่อลายเซ็นถูก
+    await receiveLineChat(repo, events);
+    res.json({ ok: true });
   });
 
   app.use(express.json({ limit: '1mb' }));
@@ -120,18 +127,29 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   });
 
   // สถานะการเชื่อม LINE + โควตาข้อความเดือนนี้
-  app.get('/api/line/status', requireStaff, async (_req, res) => {
+  app.get('/api/line/status', requireStaff, async (req, res) => {
     const [groupId, prefs] = await Promise.all([
       repo.getSetting('line_group_id'),
       repo.getSetting('summary_prefs'),
     ]);
     const quota = line.configured ? await line.getQuota(groupId) : null;
+    const canChat = isLineChatAdmin(req.user);
     res.json({
       tokenSet: line.configured,
       groupConnected: Boolean(groupId),
       quota,
       summaryPrefs: { lang: prefs?.lang || 'both', includePhone: prefs?.includePhone !== false },
+      ...(canChat ? { chatGroup: await getLineChatGroup(repo, line) } : {}),
     });
+  });
+
+  app.get('/api/line/chat', requireStaff, requireLineChatAdmin, async (req, res) => {
+    res.json({ messages: await listLineChat(repo, req.query.group) });
+  });
+
+  app.post('/api/line/chat', requireStaff, requireLineChatAdmin, async (req, res) => {
+    await sendLineChat(repo, line, req.body);
+    res.json({ ok: true });
   });
 
   // ทดสอบส่งข้อความเข้ากลุ่ม LINE (หน้า Settings)

@@ -18,14 +18,16 @@ function fakeLine({ ok = true, error = '' } = {}) {
     configured: true,
     async pushText(to, text) { sent.push({ to, text }); return ok ? { ok: true } : { ok: false, error }; },
     async getQuota() { return { ok: true, limit: 300, used: 12, groupMembers: 6 }; },
+    async getGroupName() { return 'กลุ่มทดสอบ'; },
   };
 }
 
-async function startApp({ line = fakeLine(), settings = { line_group_id: 'Cgroup' } } = {}) {
+async function startApp({ line = fakeLine(), settings = { line_group_id: 'Cgroup' }, getUserFromToken } = {}) {
   const repo = createMemoryRepo({
     customers: [{ id: 'c1', phone: '+66891111187', name: 'คุณธนพล', company: 'หจก. ธนพลก่อสร้าง' }],
     settings,
   });
+  if (getUserFromToken) repo.getUserFromToken = getUserFromToken;
   const config = { ...loadConfig({}), lineChannelSecret: SECRET, voicebotApiKey: 'vb-key' };
   const app = createApp({ config, repo, line });
   const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
@@ -43,6 +45,76 @@ test('normalizePhone รองรับทุกรูปแบบเบอร�
     assert.equal(normalizePhone(p), '+66891111187');
   }
   assert.equal(normalizePhone(''), '');
+});
+
+test('แอดมินส่งข้อความไปยัง LINE กลุ่มที่ผูกไว้และเปิดประวัติได้', async () => {
+  const { server, req, line } = await startApp({
+    settings: { line_group_id: 'Cgroup', line_chat_group_id: 'Cfixed' },
+    getUserFromToken: async (token) => ({
+      id: token,
+      app_metadata: { line_chat_admin: token === 'admin' },
+      user_metadata: { line_chat_admin: true },
+    }),
+  });
+  const route = '/api/line/chat';
+  const admin = { Authorization: 'Bearer admin' };
+  const input = { text: ' สวัสดีฝ่ายขาย ', groupId: 'Cfixed', requestId: crypto.randomUUID() };
+  try {
+    assert.equal((await req('POST', route, input, { Authorization: 'Bearer staff' })).status, 403);
+    assert.equal((await req('GET', route + '?group=Cfixed', undefined, { Authorization: 'Bearer staff' })).status, 403);
+    const staffStatus = await req('GET', '/api/line/status', undefined, { Authorization: 'Bearer staff' });
+    assert.equal('chatGroup' in await staffStatus.json(), false);
+    const adminStatus = await req('GET', '/api/line/status', undefined, admin);
+    assert.deepEqual((await adminStatus.json()).chatGroup, { id: 'Cfixed', name: 'กลุ่มทดสอบ' });
+    assert.equal((await req('POST', route, { ...input, groupId: 'Cgroup' }, admin)).status, 409);
+    assert.equal((await req('POST', route, { ...input, text: ' '.repeat(3) }, admin)).status, 400);
+    assert.equal((await req('POST', route, { ...input, text: 'ก'.repeat(5001) }, admin)).status, 400);
+    assert.equal((await req('POST', route, input, admin)).status, 200);
+    assert.equal((await req('POST', route, input, admin)).status, 200);
+    assert.deepEqual(line.sent, [{ to: 'Cfixed', text: 'สวัสดีฝ่ายขาย' }]);
+    const response = await req('GET', route + '?group=Cfixed', undefined, admin);
+    const history = (await response.json()).messages;
+    assert.equal(history.length, 1);
+    assert.equal(history[0].direction, 'outgoing');
+    assert.equal(history[0].body, 'สวัสดีฝ่ายขาย');
+  } finally { server.close(); }
+});
+
+test('LINE ตอบ 409 พร้อม request ID เดิมแล้วถือว่ารับข้อความนั้นไปแล้ว', async () => {
+  const key = crypto.randomUUID();
+  const client = createLineClient({
+    accessToken: 'test-token',
+    fetchImpl: async (_url, { headers }) => {
+      assert.equal(headers['X-Line-Retry-Key'], key);
+      return new Response('{}', { status: 409, headers: { 'X-Line-Accepted-Request-Id': 'first-request' } });
+    },
+  });
+  assert.deepEqual(await client.pushText('Cgroup', 'ทดสอบ', key), { ok: true });
+});
+
+test('LINE webhook เก็บข้อความเฉพาะกลุ่มแชท ตัดการส่งซ้ำและเคารพการยกเลิกข้อความ', async () => {
+  const { server, req } = await startApp({
+    settings: { line_group_id: 'Cfixed', line_chat_group_id: 'Cfixed' },
+    getUserFromToken: async () => ({ id: 'admin', app_metadata: { line_chat_admin: true } }),
+  });
+  const message = {
+    source: { type: 'group', groupId: 'Cfixed' },
+    type: 'message',
+    timestamp: 1796883590472,
+    message: { type: 'text', id: 'm1', text: 'รับทราบค่ะ' },
+  };
+  const sendWebhook = (events) => {
+    const body = JSON.stringify({ events });
+    const signature = crypto.createHmac('sha256', SECRET).update(body).digest('base64');
+    return req('POST', '/api/line/webhook', body, { 'x-line-signature': signature });
+  };
+  const read = async () => (await (await req('GET', '/api/line/chat?group=Cfixed')).json()).messages;
+  try {
+    assert.equal((await sendWebhook([message, message, { ...message, source: { type: 'group', groupId: 'Cother' } }])).status, 200);
+    assert.deepEqual((await read()).map(({ direction, body }) => [direction, body]), [['incoming', 'รับทราบค่ะ']]);
+    assert.equal((await sendWebhook([{ ...message, type: 'unsend', unsend: { messageId: 'm1' } }, message])).status, 200);
+    assert.deepEqual(await read(), []);
+  } finally { server.close(); }
 });
 
 test('verifySignature ตรวจลายเซ็น LINE ถูกต้อง และปฏิเสธลายเซ็นผิด', () => {

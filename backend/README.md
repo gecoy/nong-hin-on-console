@@ -82,6 +82,12 @@ Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conver
 
 ตั้งค่าที่ LINE Developers › Messaging API › Webhook URL = `https://<โดเมน backend>/api/line/webhook` แล้วเปิด Use webhook
 
+### แชทกลุ่ม LINE ในหน้า Settings
+
+รัน `supabase/migrations/20261210_line_chat_messages.sql` ใน SQL Editor หลังเชื่อมกลุ่ม LINE แล้ว Migration จะจดจำกลุ่มปัจจุบันเป็นปลายทางของแชท หากเปลี่ยนกลุ่ม ให้ทีมตรวจกลุ่มใหม่และอัปเดต `line_chat_group_id` ใน `settings` โดยตรง
+
+เปิดใช้กับบัญชีที่ได้รับสิทธิ์โดยตั้ง `app_metadata.line_chat_admin` เป็น `true` ผ่าน Supabase Auth Admin API เท่านั้น หน้า Settings จะแสดงข้อความล่าสุด 50 รายการจากกลุ่มที่ผูกไว้ รวมข้อความที่ส่งจากกล่องแชทและข้อความตัวอักษรจาก LINE ตั้งแต่เริ่มเชื่อมแชท
+
 ## ข้อจำกัดของ LINE ที่ระบบจัดการให้แล้ว
 
 - ข้อความตัวอักษร 1 ข้อความยาวได้ไม่เกิน 5,000 ตัวอักษร ระบบตัดให้อัตโนมัติ (`src/lib/message.js`)
