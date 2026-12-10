@@ -511,6 +511,21 @@ test('summarizeTranscript โหมด Mock LLM (fetchImpl) แปลงผล�
   assert.match(res.summary_en, /Sam Phran/);
 });
 
+test('GET /api/line/status คืนรูปแบบสรุปล่าสุดพร้อมสถานะ LINE', async () => {
+  const { server, req } = await startApp();
+  try {
+    const initial = await req('GET', '/api/line/status');
+    assert.deepEqual((await initial.json()).summaryPrefs, { lang: 'both', includePhone: true });
+    const saved = await req('PUT', '/api/settings/summary', { lang: 'th', includePhone: false });
+    assert.equal(saved.status, 200);
+    const reloaded = await req('GET', '/api/line/status');
+    const status = await reloaded.json();
+    assert.equal(status.tokenSet, true);
+    assert.equal(status.groupConnected, true);
+    assert.deepEqual(status.summaryPrefs, { lang: 'th', includePhone: false });
+  } finally { server.close(); }
+});
+
 test('POST /api/line/test-push ส่งข้อความทดสอบได้เมื่อมี Group ID และ error เมื่อไม่มี Group ID', async () => {
   const app1 = await startApp({ settings: { line_group_id: 'Cgroup' } });
   try {

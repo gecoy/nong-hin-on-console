@@ -121,9 +121,17 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
 
   // สถานะการเชื่อม LINE + โควตาข้อความเดือนนี้
   app.get('/api/line/status', requireStaff, async (_req, res) => {
-    const groupId = await repo.getSetting('line_group_id');
+    const [groupId, prefs] = await Promise.all([
+      repo.getSetting('line_group_id'),
+      repo.getSetting('summary_prefs'),
+    ]);
     const quota = line.configured ? await line.getQuota(groupId) : null;
-    res.json({ tokenSet: line.configured, groupConnected: Boolean(groupId), quota });
+    res.json({
+      tokenSet: line.configured,
+      groupConnected: Boolean(groupId),
+      quota,
+      summaryPrefs: { lang: prefs?.lang || 'both', includePhone: prefs?.includePhone !== false },
+    });
   });
 
   // ทดสอบส่งข้อความเข้ากลุ่ม LINE (หน้า Settings)
