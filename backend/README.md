@@ -64,6 +64,8 @@ Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conver
 
 ตั้ง Insight fields ใน Agent › Analysis เป็น Text ได้แก่ `customer_name`, `customer_company`, `stone_type`, `size_and_quantity` และ `delivery_location` ให้ `size_and_quantity` ใช้รูปแบบ `ขนาด: 20 × 20 ซม. | จำนวน: 5 แผ่น` โดยเว้นค่าที่ไม่ได้ยืนยัน ระบบบันทึกเฉพาะค่าที่ Botnoi ส่งสถานะ `extracted` และแยกขนาดกับจำนวนไว้คนละช่อง
 
+ถ้าเป็นเบอร์ใหม่และ Botnoi ส่งชื่อผู้ติดต่อมา ระบบจะเพิ่มเบอร์พร้อมชื่อและบริษัทที่มีลงรายชื่อลูกค้า สายแรกยังเป็นลูกค้าใหม่และแสดงในประวัติของลูกค้านั้น การโทรครั้งถัดไปจะค้นเจอจากเบอร์เดิม ระบบไม่เขียนทับรายชื่อลูกค้าที่มีอยู่แล้ว
+
 ### สำหรับหน้าเว็บ (header `Authorization: Bearer <Supabase access token>`)
 
 | Method / Path | ใช้ทำอะไร |

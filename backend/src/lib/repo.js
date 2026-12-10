@@ -16,6 +16,13 @@ export function createSupabaseRepo(url, serviceKey) {
     kind: 'supabase',
     db,
     findCustomerByPhone: (phone) => one(db.from('customers').select('*').eq('phone', phone).maybeSingle()),
+    async ensureCustomer(row) {
+      const inserted = await one(db.from('customers')
+        .upsert(row, { onConflict: 'phone', ignoreDuplicates: true })
+        .select()
+        .maybeSingle());
+      return inserted ?? one(db.from('customers').select('*').eq('phone', row.phone).single());
+    },
     createCall: (row) => one(db.from('calls').insert(row).select().single()),
     getCall: (id) => one(db.from('calls').select('*').eq('id', id).maybeSingle()),
     updateCall: (id, patch) => one(db.from('calls').update(patch).eq('id', id).select().single()),
@@ -36,6 +43,13 @@ export function createMemoryRepo(seed = {}) {
   return {
     kind: 'memory',
     async findCustomerByPhone(phone) { return customers.find((c) => c.phone === phone) || null; },
+    async ensureCustomer(row) {
+      const existing = customers.find((c) => c.phone === row.phone);
+      if (existing) return { ...existing };
+      const customer = { ...row, id: crypto.randomUUID() };
+      customers.push(customer);
+      return { ...customer };
+    },
     async createCall(row) {
       const call = { id: crypto.randomUUID(), stage: 'received', transcript: [], ...row };
       if (calls.has(call.id)) throw Object.assign(new Error('สายนี้มีอยู่แล้ว'), { code: '23505' });

@@ -53,6 +53,16 @@ function parseConversationLog(log) {
   return merged;
 }
 
+async function rememberNewCustomer(repo, call, enquiry) {
+  if (!call || call.customer_type !== 'new' || call.customer_id || !enquiry.name) return;
+  const customer = await repo.ensureCustomer({
+    phone: call.caller_phone,
+    name: enquiry.name,
+    company: enquiry.company || null,
+  });
+  await repo.updateCall(call.id, { customer_id: customer.id });
+}
+
 export async function ingestBotnoiCall(repo, line, config, body = {}) {
   if (typeof body.conversation_id !== 'string' || !body.conversation_id.trim()
     || typeof body.agent_id !== 'string' || !body.agent_id.trim()) {
@@ -88,9 +98,11 @@ export async function ingestBotnoiCall(repo, line, config, body = {}) {
     }, { id, transcript });
   } catch (error) {
     if (error.code !== '23505') throw error;
+    if (enquiry.name) await rememberNewCustomer(repo, await repo.getCall(id), enquiry);
     return { status: 200, body: { id, duplicate: true } };
   }
 
   const call = await autoSummarizeAndPush(repo, line, config, id, { enquiry });
+  await rememberNewCustomer(repo, call, enquiry);
   return { status: 201, body: { id, stage: call.stage } };
 }

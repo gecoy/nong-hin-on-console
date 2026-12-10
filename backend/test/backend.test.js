@@ -257,6 +257,7 @@ test('Botnoi webhook แปลงผล Analysis เป็นรายละเ�
     assert.equal(saved.caller_company, details.company);
     assert.deepEqual(saved.enquiry, details);
     assert.equal(saved.stage, 'sent');
+    assert.equal(await repo.findCustomerByPhone('+66892223333'), null);
     for (const value of Object.values(details)) assert.ok(line.sent[0].text.includes(value), value);
 
     const withName = await req('POST', webhook, {
@@ -271,7 +272,29 @@ test('Botnoi webhook แปลงผล Analysis เป็นรายละเ�
     const named = await repo.getCall((await withName.json()).id);
     assert.equal(named.caller_name, 'คุณมะลิ');
     assert.equal(named.enquiry.name, 'คุณมะลิ');
+    assert.equal(named.customer_type, 'new');
+    const customer = await repo.findCustomerByPhone('+66892223333');
+    assert.equal(customer.name, 'คุณมะลิ');
+    assert.equal(customer.company, details.company);
+    assert.equal(named.customer_id, customer.id);
     assert.match(line.sent[1].text, /คุณมะลิ/);
+
+    const lookup = await req('GET', '/api/customers/lookup?phone=0892223333');
+    assert.equal((await lookup.json()).customer.name, 'คุณมะลิ');
+
+    const following = await req('POST', webhook, {
+      ...payload,
+      conversation_id: 'oc_analysis_following_call',
+      callerNumber: '0892223333',
+      analysis: { status: 'succeeded', fields: [
+        { name: 'customer_name', status: 'extracted', value: 'ชื่อผู้ติดต่ออีกคน' },
+      ] },
+    });
+    assert.equal(following.status, 201);
+    const returning = await repo.getCall((await following.json()).id);
+    assert.equal(returning.customer_type, 'existing');
+    assert.equal(returning.customer_id, named.customer_id);
+    assert.equal((await repo.findCustomerByPhone('+66892223333')).name, 'คุณมะลิ');
   } finally { server.close(); }
 });
 
