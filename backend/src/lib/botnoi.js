@@ -3,6 +3,31 @@ import { autoSummarizeAndPush, httpError, recordCall } from './pipeline.js';
 
 const TURN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+(?:\[turn=[^\]]+\]\s+)?(Bot|User):\s*/;
 
+function parseAnalysis(analysis) {
+  if (analysis?.status !== 'succeeded' || !Array.isArray(analysis.fields)) return {};
+  const values = new Map();
+  for (const field of analysis.fields) {
+    if (field?.status === 'extracted' && typeof field.value === 'string' && field.value.trim()) {
+      values.set(field.name, field.value.trim());
+    }
+  }
+
+  const enquiry = {};
+  for (const [source, target] of [
+    ['customer_name', 'name'],
+    ['customer_company', 'company'],
+    ['stone_type', 'stone_type'],
+    ['delivery_location', 'delivery_location'],
+  ]) {
+    if (values.has(source)) enquiry[target] = values.get(source);
+  }
+  for (const part of (values.get('size_and_quantity') || '').split(/[|\r\n]+/)) {
+    const match = /^\s*(ขนาด|จำนวน)\s*[:：]\s*(.+?)\s*$/.exec(part);
+    if (match?.[2]?.trim()) enquiry[match[1] === 'ขนาด' ? 'size' : 'quantity'] = match[2].trim();
+  }
+  return enquiry;
+}
+
 function parseConversationLog(log) {
   const transcript = [];
   let current;
@@ -34,8 +59,13 @@ export async function ingestBotnoiCall(repo, line, config, body = {}) {
     throw httpError(400, 'ต้องระบุ conversation_id และ agent_id');
   }
 
+  const enquiry = parseAnalysis(body.analysis);
   if (typeof body.callerNumber !== 'string' || !body.callerNumber.trim()) {
-    return { status: 200, body: { ignored: 'missing_caller_number' } };
+    const fields = Object.keys(enquiry);
+    return {
+      status: 200,
+      body: { ignored: 'missing_caller_number', ...(fields.length ? { enquiry_fields: fields } : {}) },
+    };
   }
   const transcript = typeof body.conversation_log === 'string' ? parseConversationLog(body.conversation_log) : [];
   if (!transcript.some(({ role }) => role === 'customer')) {
@@ -61,6 +91,6 @@ export async function ingestBotnoiCall(repo, line, config, body = {}) {
     return { status: 200, body: { id, duplicate: true } };
   }
 
-  const call = await autoSummarizeAndPush(repo, line, config, id);
+  const call = await autoSummarizeAndPush(repo, line, config, id, { enquiry });
   return { status: 201, body: { id, stage: call.stage } };
 }

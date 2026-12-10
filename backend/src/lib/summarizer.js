@@ -64,7 +64,10 @@ function buildFallbackSummary(transcript, customer, enquiry) {
 
   const callerLabel = customer?.name
     ? `${customer.name}${customer.company ? ` (${customer.company})` : ''}`
-    : 'ลูกค้า';
+    : (customer?.company ? `ลูกค้าจาก ${customer.company}` : 'ลูกค้า');
+  const callerLabelEn = customer?.name
+    ? callerLabel
+    : (customer?.company ? `from ${customer.company}` : '');
   const productDetails = [
     enquiry.stone_type,
     enquiry.size && `ขนาด ${enquiry.size}`,
@@ -87,7 +90,7 @@ function buildFallbackSummary(transcript, customer, enquiry) {
 
   const summaryEn = [
     `Topic: ${enLabel} (${topic})`,
-    `Caller${customer?.name ? ` ${callerLabel}` : ''} contacted regarding ${enLabel.toLowerCase()}.`,
+    `Caller${callerLabelEn ? ` ${callerLabelEn}` : ''} contacted regarding ${enLabel.toLowerCase()}.`,
     `Caller excerpts (original language): ${joinedPoints}`,
     ...(productDetailsEn ? [productDetailsEn] : []),
   ].join('\n');

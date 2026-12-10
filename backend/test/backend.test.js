@@ -217,6 +217,64 @@ test('Botnoi webhook ข้าม Preview ที่ไม่มีเบอร�
   } finally { server.close(); }
 });
 
+test('Botnoi webhook แปลงผล Analysis เป็นรายละเอียดสายโดยเว้นค่าที่ไม่มี', async () => {
+  const { server, req, repo, line } = await startApp();
+  const fields = [
+    { name: 'customer_name', status: 'not_found', value: null },
+    { name: 'customer_company', status: 'extracted', value: 'บริษัททดสอบ' },
+    { name: 'stone_type', status: 'extracted', value: 'หินแกรนิต' },
+    { name: 'size_and_quantity', status: 'extracted', value: 'ขนาด: 20 × 20 ซม. | จำนวน: 5 แผ่น' },
+    { name: 'delivery_location', status: 'extracted', value: 'ชลบุรี' },
+  ];
+  const details = {
+    company: 'บริษัททดสอบ',
+    stone_type: 'หินแกรนิต',
+    size: '20 × 20 ซม.',
+    quantity: '5 แผ่น',
+    delivery_location: 'ชลบุรี',
+  };
+  const payload = {
+    agent_id: 'agt_test',
+    conversation_id: 'oc_analysis_test',
+    start_time: '2026-12-10T13:19:50+07:00',
+    end_time: '2026-12-10T13:22:13+07:00',
+    conversation_log: '2026-12-10 13:20:04 User: สนใจหินแกรนิตครับ',
+    analysis: { status: 'succeeded', fields },
+  };
+  const webhook = '/api/botnoi/webhook';
+  try {
+    const preview = await req('POST', webhook, payload);
+    assert.equal(preview.status, 200);
+    const ignored = await preview.json();
+    assert.equal(ignored.ignored, 'missing_caller_number');
+    assert.deepEqual(ignored.enquiry_fields.sort(), Object.keys(details).sort());
+    assert.equal(line.sent.length, 0);
+
+    const response = await req('POST', webhook, { ...payload, callerNumber: '0892223333' });
+    assert.equal(response.status, 201);
+    const saved = await repo.getCall((await response.json()).id);
+    assert.equal(saved.caller_name ?? null, null);
+    assert.equal(saved.caller_company, details.company);
+    assert.deepEqual(saved.enquiry, details);
+    assert.equal(saved.stage, 'sent');
+    for (const value of Object.values(details)) assert.ok(line.sent[0].text.includes(value), value);
+
+    const withName = await req('POST', webhook, {
+      ...payload,
+      conversation_id: 'oc_analysis_named_test',
+      callerNumber: '0892223333',
+      analysis: { status: 'succeeded', fields: [
+        ...fields.slice(1),
+        { name: 'customer_name', status: 'extracted', value: 'คุณมะลิ' },
+      ] },
+    });
+    const named = await repo.getCall((await withName.json()).id);
+    assert.equal(named.caller_name, 'คุณมะลิ');
+    assert.equal(named.enquiry.name, 'คุณมะลิ');
+    assert.match(line.sent[1].text, /คุณมะลิ/);
+  } finally { server.close(); }
+});
+
 test('MCP tools/list คืนรายชื่อ Tool ครบ 3 ตัว และตรวจ x-api-key', async () => {
   const { server, req } = await startApp();
   try {

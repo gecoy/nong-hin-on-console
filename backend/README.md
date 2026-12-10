@@ -60,7 +60,9 @@ npm test                 # รันชุดทดสอบ
 
 ใน Agent › Webhook เปิดสวิตช์ ใส่ `https://<โดเมน backend>/api/botnoi/webhook` เลือก Auth แบบ API key กำหนดชื่อ header เป็น `x-api-key` ใส่ค่า `VOICEBOT_API_KEY` แล้วกด Publish ใช้ webhook นี้เป็นทางบันทึกสายทางเดียวสำหรับ Agent เดียวกัน
 
-Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conversation_log` เป็นประวัติสาย แล้วสรุปจากบทสนทนาและส่ง LINE Preview ที่ไม่มีเลขโทรและสายที่ไม่มีคำพูดของลูกค้าจะถูกข้าม เหตุการณ์ที่มี `agent_id` และ `conversation_id` ซ้ำจะไม่สร้างสายหรือส่ง LINE ซ้ำ ส่วนช่องรายละเอียดสินค้าแบบแยก 6 ช่องยังต้องใช้ข้อมูลที่ส่งมาเป็น `enquiry` ผ่าน API เดิม
+Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conversation_log` เป็นประวัติสาย แล้วสรุปจากบทสนทนาและส่ง LINE Preview ที่ไม่มีเลขโทรและสายที่ไม่มีคำพูดของลูกค้าจะถูกข้าม เหตุการณ์ที่มี `agent_id` และ `conversation_id` ซ้ำจะไม่สร้างสายหรือส่ง LINE ซ้ำ
+
+ตั้ง Insight fields ใน Agent › Analysis เป็น Text ได้แก่ `customer_name`, `customer_company`, `stone_type`, `size_and_quantity` และ `delivery_location` ให้ `size_and_quantity` ใช้รูปแบบ `ขนาด: 20 × 20 ซม. | จำนวน: 5 แผ่น` โดยเว้นค่าที่ไม่ได้ยืนยัน ระบบบันทึกเฉพาะค่าที่ Botnoi ส่งสถานะ `extracted` และแยกขนาดกับจำนวนไว้คนละช่อง
 
 ### สำหรับหน้าเว็บ (header `Authorization: Bearer <Supabase access token>`)
 
