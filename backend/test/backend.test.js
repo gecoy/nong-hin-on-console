@@ -866,3 +866,11 @@ test('MCP start_call คืนโปรไฟล์ ลูกค้า สาย
     assert.equal(JSON.parse((await noPhone.json()).result.content[0].text).customer, null);
   } finally { server.close(); }
 });
+
+test('ข้อความ LINE เติมชื่อและบริษัทของลูกค้าเก่าที่บอทไม่ได้ถามซ้ำ', () => {
+  const text = buildSummaryText({
+    started_at: '2026-12-11T10:18:28Z', customer_type: 'existing', caller_phone: '+66625200791',
+    caller_name: 'ทีม', caller_company: 'ทีมมี่มี่', summary: 'สนใจ Imperial Red', enquiry: { stone_type: 'Imperial Red' },
+  }, { lang: 'th' });
+  assert.match(text, /ชื่อ: ทีม\nบริษัท: ทีมมี่มี่\nชนิดหิน: Imperial Red/);
+});

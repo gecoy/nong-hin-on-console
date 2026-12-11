@@ -36,7 +36,8 @@ const DETAIL_FIELDS = [
 ];
 
 function details(call, lang) {
-  const enquiry = call.enquiry || {};
+  // ลูกค้าเก่าไม่ถูกถามชื่อ/บริษัทซ้ำ จึงเติมจากข้อมูลลูกค้าที่บันทึกไว้
+  const enquiry = { name: call.caller_name, company: call.caller_company, ...(call.enquiry || {}) };
   return DETAIL_FIELDS
     .filter(([key]) => typeof enquiry[key] === 'string' && enquiry[key].trim())
     .map(([key, th, en]) => `${lang === 'th' ? th : lang === 'en' ? en : `${th} (${en})`}: ${enquiry[key].trim()}`)
