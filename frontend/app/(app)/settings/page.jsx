@@ -5,7 +5,8 @@ import { BACKEND_URL, supabase } from '@/lib/supabase.js';
 import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import BusinessHoursCard from '@/components/BusinessHoursCard.jsx';
-import { LINE_TEXT_LIMIT } from '@/lib/format.js';
+import { DAY_KEYS, LINE_TEXT_LIMIT } from '@/lib/format.js';
+import { useWorkspacePrefs } from '@/lib/workspace.js';
 import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
@@ -61,6 +62,7 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const [section, setSection] = useState('');
+  const workspace = useWorkspacePrefs();
   const sectionHeading = useRef(null);
   const previousTile = useRef(null);
 
@@ -156,6 +158,18 @@ export default function SettingsPage() {
     : lineStatus ? (lineStatus.groupConnected ? ['เชื่อมแล้ว', 'ok'] : ['รอทีมเชื่อมกลุ่ม', 'wait']) : ['ยังไม่มีสถานะ', 'wait'];
   const showChat = lineStatus && 'chatGroup' in lineStatus;
 
+  const SHORT_DAYS = { sun: 'อา.', mon: 'จ.', tue: 'อ.', wed: 'พ.', thu: 'พฤ.', fri: 'ศ.', sat: 'ส.' };
+  const openDays = workspace ? DAY_KEYS.filter((day) => workspace.schedule[day]?.on) : [];
+  const firstOpen = openDays.length ? workspace.schedule[openDays[0]] : null;
+  const tileStatus = {
+    line: demo ? ['โหมดเดโม', ''] : lineReady ? ['เชื่อมแล้ว', 'ok'] : lineStatus ? ['ยังไม่พร้อม', 'wait'] : null,
+    summary: [{ both: 'ไทยและอังกฤษ', th: 'ภาษาไทย', en: 'ภาษาอังกฤษ' }[saved.lang] + (saved.includePhone ? ' · มีเบอร์โทร' : ''), ''],
+    hours: workspace ? [openDays.length
+      ? `เปิด ${openDays.length} วัน · ${firstOpen.open}–${firstOpen.close} · เตือนเมื่อเหลือ ${workspace.lowMinutes} นาที`
+      : 'ยังไม่ได้ตั้งเวลาทำการ', ''] : null,
+    forwarding: ['ทีมงานช่วยตั้งค่าให้', ''],
+  };
+
   return (
     <main className="main">
       <header className="page-header">
@@ -186,7 +200,9 @@ export default function SettingsPage() {
               setSection(id);
             }}>
               <span className={`settings-icon${id === 'line' ? ' line' : ''}`} aria-hidden="true"><Icon width={22} height={22} /></span>
-              <span><strong>{title}</strong><small>{detail}</small></span>
+              <span><strong>{title}</strong><small>{detail}</small>
+                {tileStatus[id] && <em className={'settings-tile-status' + (tileStatus[id][1] ? ` ${tileStatus[id][1]}` : '')}>{tileStatus[id][0]}</em>}
+              </span>
               <ArrowRightIcon className="settings-tile-arrow" width={18} height={18} aria-hidden="true" />
             </button>
           ))}

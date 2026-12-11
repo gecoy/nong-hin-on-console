@@ -816,3 +816,21 @@ test('Botnoi ช่องเดียว call_summary (TH/EN) และ customer
     assert.equal(line.sent.length, 1);
   } finally { server.close(); }
 });
+
+test('หมวดหมู่เปลี่ยนชื่อแล้วสินค้าย้ายตาม และลบได้เฉพาะหมวดที่ว่าง', async () => {
+  const { server, req } = await startApp();
+  try {
+    await req('POST', '/api/product-categories', { name: 'หินแกรนิต' });
+    await req('POST', '/api/product-categories', { name: 'หินว่าง' });
+    const created = await (await req('POST', '/api/products', { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: '', enabled: true })).json();
+    assert.equal((await req('PUT', '/api/product-categories', { from: 'หินแกรนิต', to: 'หินว่าง' })).status, 409);
+    assert.equal((await req('PUT', '/api/product-categories', { from: 'หินแกรนิต', to: 'แกรนิต' })).status, 200);
+    const products = await (await req('GET', '/api/products')).json();
+    assert.equal(products.find((p) => p.id === created.id).category, 'แกรนิต');
+    const categories = await (await req('GET', '/api/product-categories')).json();
+    assert.ok(categories.includes('แกรนิต') && !categories.includes('หินแกรนิต'));
+    assert.equal((await req('DELETE', `/api/product-categories?name=${encodeURIComponent('แกรนิต')}`)).status, 409);
+    assert.equal((await req('DELETE', `/api/product-categories?name=${encodeURIComponent('หินว่าง')}`)).status, 200);
+    assert.ok(!(await (await req('GET', '/api/product-categories')).json()).includes('หินว่าง'));
+  } finally { server.close(); }
+});

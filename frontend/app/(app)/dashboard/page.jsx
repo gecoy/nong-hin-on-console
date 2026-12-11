@@ -8,7 +8,7 @@ import { CustomerTag, StageBadge, StageTracker, StatCard, UsageRing } from '@/co
 import { BrandMark, Veins } from '@/components/Brand.jsx';
 import {
   AlertIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, KanbanIcon, PhoneIcon,
-  RefreshIcon, SearchIcon, UserCheckIcon, UserPlusIcon,
+  RefreshIcon, SearchIcon, UserCheckIcon, UserPlusIcon, XIcon,
 } from '@/components/Icons.jsx';
 import { formatPhone } from '@/lib/phone.js';
 import {
@@ -185,7 +185,7 @@ export default function Dashboard() {
     downloadCsv(`call-history-${stamp}.csv`, [header, ...rows]);
   }
 
-  const selected = list.find((c) => c.id === selectedId) || list[0];
+  const selected = calls.find((c) => c.id === selectedId) || null;
 
   return (
     <main className="main">
@@ -241,7 +241,7 @@ export default function Dashboard() {
 
       <HoursCard hours={hours} />
 
-      <div className="split">
+      <div>
         <section className="card call-list" aria-label="รายการสาย">
           <div className="card-head">
             <h2>รายการสาย</h2>
@@ -283,10 +283,9 @@ export default function Dashboard() {
               {list.map((c) => {
                 const cust = customerById.get(c.customer_id);
                 const name = callerName(c, cust);
-                const active = selected?.id === c.id;
                 return (
                   <li key={c.id}>
-                    <button type="button" className={'call-row' + (active ? ' active' : '')} aria-pressed={active} onClick={() => setSelectedId(c.id)}>
+                    <button type="button" className="call-row" aria-haspopup="dialog" onClick={() => setSelectedId(c.id)}>
                       <span className={'avatar ' + (c.customer_type === 'new' ? 'avatar-new' : 'avatar-old')} aria-hidden="true">{initialOf(name)}</span>
                       <span className="call-main">
                         <span className="call-line1">
@@ -316,6 +315,7 @@ export default function Dashboard() {
             call={selected}
             customer={customerById.get(selected.customer_id)}
             onRetry={() => retryPush(selected.id)}
+            onClose={() => setSelectedId(null)}
           />
         )}
       </div>
@@ -350,7 +350,19 @@ function HoursCard({ hours }) {
   );
 }
 
-function CallDetail({ call, customer, onRetry }) {
+function CallDetail({ call, customer, onRetry, onClose }) {
+  const [closing, setClosing] = useState(false);
+  function close() {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return onClose();
+    setClosing(true);
+    setTimeout(onClose, 160);
+  }
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   const hasTh = Boolean(call.summary);
   const hasEn = Boolean(call.summary_en);
   const [view, setView] = useState(hasTh && hasEn ? 'both' : hasEn ? 'en' : 'th');
@@ -371,7 +383,9 @@ function CallDetail({ call, customer, onRetry }) {
   }
 
   return (
-    <aside className="card detail" aria-label="รายละเอียดสาย">
+    <div className={'modal-backdrop' + (closing ? ' closing' : '')} onClick={close}>
+    <section className="modal card detail detail-modal" role="dialog" aria-modal="true" aria-label="รายละเอียดสาย" onClick={(e) => e.stopPropagation()}>
+      <button type="button" className="icon-btn detail-close" aria-label="ปิดรายละเอียดสาย" onClick={close}><XIcon /></button>
       <div className="detail-hero">
         <Veins color="#9C9384" opacity={0.35} />
         <div className="detail-title">
@@ -481,7 +495,8 @@ function CallDetail({ call, customer, onRetry }) {
         <StageBadge stage={call.stage} />
         <a className="btn btn-dark" href={`tel:${call.caller_phone}`}><PhoneIcon />โทรกลับลูกค้า</a>
       </div>
-    </aside>
+    </section>
+    </div>
   );
 }
 

@@ -9,8 +9,8 @@ import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
 import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
 import {
-  createCategory, getAgentProfile, getWorkspacePrefs, listCategories, listFollowUps, listProducts, saveAgentProfile,
-  saveFollowUp, saveProduct, saveWorkspacePrefs, toggleProduct,
+  createCategory, deleteCategory, getAgentProfile, getWorkspacePrefs, listCategories, listFollowUps, listProducts, saveAgentProfile,
+  renameCategory, saveFollowUp, saveProduct, saveWorkspacePrefs, toggleProduct,
 } from './lib/sales.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
@@ -29,7 +29,7 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
       res.set('Access-Control-Allow-Origin', origin);
       res.set('Vary', 'Origin');
       res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-      res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
+      res.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     }
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
@@ -133,6 +133,8 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   app.patch('/api/products/:id', requireStaff, async (req, res) => res.json(await toggleProduct(repo, req.params.id, req.body?.enabled)));
   app.get('/api/product-categories', requireStaff, async (_req, res) => res.json(await listCategories(repo)));
   app.post('/api/product-categories', requireStaff, async (req, res) => res.status(201).json(await createCategory(repo, req.body)));
+  app.put('/api/product-categories', requireStaff, async (req, res) => res.json(await renameCategory(repo, req.body)));
+  app.delete('/api/product-categories', requireStaff, async (req, res) => res.json(await deleteCategory(repo, req.query.name)));
   app.get('/api/agent-profile', requireStaff, async (_req, res) => res.json(await getAgentProfile(repo)));
   app.put('/api/agent-profile', requireStaff, async (req, res) => res.json(await saveAgentProfile(repo, req.body)));
   app.get('/api/customer-follow-ups', requireStaff, async (_req, res) => res.json(await listFollowUps(repo)));

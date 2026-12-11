@@ -60,6 +60,40 @@ export async function createCategory(repo, input) {
   return { name };
 }
 
+const categorySettingKey = (name) => CATEGORY_PREFIX + createHash('sha256').update(categoryKey(name)).digest('hex');
+
+async function findCategory(repo, name) {
+  const wanted = categoryKey(text(name, 80, 'หมวดหมู่', true));
+  const found = (await listCategories(repo)).find((category) => categoryKey(category) === wanted);
+  if (!found) throw httpError(404, 'ไม่พบหมวดหมู่');
+  return found;
+}
+
+// เปลี่ยนชื่อหมวดหมู่ สินค้าทุกชิ้นในหมวดนี้ย้ายตามชื่อใหม่
+export async function renameCategory(repo, input) {
+  const from = await findCategory(repo, input?.from);
+  const to = text(input?.to, 80, 'ชื่อหมวดหมู่ใหม่', true);
+  if (categoryKey(to) !== categoryKey(from)
+    && (await listCategories(repo)).some((category) => categoryKey(category) === categoryKey(to))) {
+    throw httpError(409, 'มีหมวดหมู่นี้แล้ว');
+  }
+  for (const product of await listProducts(repo)) {
+    if (categoryKey(product.category) === categoryKey(from)) await changeProduct(repo, product.id, { category: to });
+  }
+  await repo.deleteSetting(categorySettingKey(from));
+  await repo.setSetting(categorySettingKey(to), to);
+  return { name: to };
+}
+
+// ลบได้เฉพาะหมวดที่ไม่มีสินค้า กันสินค้าหลุดหมวด
+export async function deleteCategory(repo, name) {
+  const found = await findCategory(repo, name);
+  const used = (await listProducts(repo)).filter((product) => categoryKey(product.category) === categoryKey(found)).length;
+  if (used) throw httpError(409, `ยังมีสินค้า ${used} ชิ้นในหมวดนี้ ย้ายสินค้าไปหมวดอื่นก่อน`);
+  await repo.deleteSetting(categorySettingKey(found));
+  return { name: found };
+}
+
 function productQuestions(input) {
   if (!Array.isArray(input) || input.length > 8 || input.some((item) => typeof item !== 'string')) {
     throw httpError(400, 'ระบุคำถามได้สูงสุด 8 ข้อ');

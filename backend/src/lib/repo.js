@@ -32,6 +32,7 @@ export function createSupabaseRepo(url, serviceKey) {
     )) || [],
     getSetting: async (key) => (await one(db.from('settings').select('value').eq('key', key).maybeSingle()))?.value ?? null,
     setSetting: (key, value) => one(db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
+    deleteSetting: (key) => one(db.from('settings').delete().eq('key', key)),
     createSetting: (key, value) => one(db.from('settings')
       .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key', ignoreDuplicates: true })
       .select('key').maybeSingle()),
@@ -102,6 +103,7 @@ export function createMemoryRepo(seed = {}) {
     },
     async getSetting(key) { return settings.has(key) ? settings.get(key) : null; },
     async setSetting(key, value) { settings.set(key, value); },
+    async deleteSetting(key) { settings.delete(key); },
     async createSetting(key, value) {
       if (settings.has(key)) return null;
       settings.set(key, value);
