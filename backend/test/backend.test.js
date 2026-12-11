@@ -762,3 +762,28 @@ test('Botnoi webhook ใช้สรุปจากช่อง Analysis call_su
     assert.match(line.sent[0].text, /คุณทีมสนใจหินแกรนิตดำ/);
   } finally { server.close(); }
 });
+
+test('Botnoi ช่องเดียว call_summary (TH/EN) และ customer_name แบบรวมชื่อกับบริษัท', async () => {
+  const { server, req, repo, line } = await startApp();
+  const payload = {
+    agent_id: 'agt_test', conversation_id: 'oc_combined_test', callerNumber: '0892225555',
+    start_time: '2026-12-11T12:09:38+07:00', end_time: '2026-12-11T12:12:17+07:00',
+    conversation_log: '2026-12-11 12:09:56 User: สนใจหินแกรนิตดำครับ',
+    analysis: { status: 'succeeded', fields: [
+      { name: 'customer_name', status: 'extracted', value: 'ชื่อ: ทีม | บริษัท: หินดีก่อสร้าง' },
+      { name: 'size_and_quantity', status: 'extracted', value: 'ขนาด: 60 × 60 ซม. | จำนวน: 20 แผ่น' },
+      { name: 'call_summary', status: 'extracted', value: 'TH: คุณทีมจากหินดีก่อสร้างสนใจแกรนิตดำ 20 แผ่น\nEN: Khun Team from Hindee Construction wants 20 black granite tiles.' },
+    ] },
+  };
+  try {
+    const res = await req('POST', '/api/botnoi/webhook', payload);
+    assert.equal(res.status, 201);
+    const saved = await repo.getCall((await res.json()).id);
+    assert.equal(saved.enquiry.name, 'ทีม');
+    assert.equal(saved.enquiry.company, 'หินดีก่อสร้าง');
+    assert.equal(saved.enquiry.size, '60 × 60 ซม.');
+    assert.equal(saved.summary, 'คุณทีมจากหินดีก่อสร้างสนใจแกรนิตดำ 20 แผ่น');
+    assert.equal(saved.summary_en, 'Khun Team from Hindee Construction wants 20 black granite tiles.');
+    assert.equal(line.sent.length, 1);
+  } finally { server.close(); }
+});
