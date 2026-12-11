@@ -14,11 +14,31 @@ function analysisValues(analysis) {
   return values;
 }
 
-// สรุปที่ Botnoi เขียนให้ (ช่อง Analysis: call_summary_th, call_summary_en) ไม่เกิน 3,000 ตัวอักษรต่อภาษา
+// สรุปที่ Botnoi เขียนให้ ไม่เกิน 3,000 ตัวอักษรต่อภาษา รองรับ 2 แบบ
+//  - ช่องเดียว call_summary: "TH: ... EN: ..." (Botnoi ให้ได้แค่ 5 ช่อง)
+//  - 2 ช่อง call_summary_th และ call_summary_en
 function parseSummary(analysis) {
   const values = analysisValues(analysis);
-  const pick = (name) => values.get(name)?.slice(0, 3000);
-  return { summary: pick('call_summary_th'), summary_en: pick('call_summary_en') };
+  const cut = (value) => value?.trim().slice(0, 3000) || undefined;
+  let summary = values.get('call_summary_th');
+  let summaryEn = values.get('call_summary_en');
+  const combined = values.get('call_summary');
+  if (combined) {
+    const [th, ...en] = combined.split(/(?:^|\s)(?:EN|English)\s*[:：]/i);
+    summary ??= th.replace(/^\s*(?:TH|ไทย|Thai)\s*[:：]/i, '');
+    summaryEn ??= en.join(' ');
+  }
+  return { summary: cut(summary), summary_en: cut(summaryEn) };
+}
+
+// ช่องที่เขียนแบบ "หัวข้อ: ค่า | หัวข้อ: ค่า" เช่น "ชื่อ: ทีม | บริษัท: หินดี"
+function labelledParts(value = '') {
+  const parts = {};
+  for (const part of value.split(/[|\r\n]+/)) {
+    const match = /^\s*([^:：]+?)\s*[:：]\s*(.+?)\s*$/.exec(part);
+    if (match) parts[match[1]] = match[2];
+  }
+  return parts;
 }
 
 function parseAnalysis(analysis) {
@@ -33,10 +53,16 @@ function parseAnalysis(analysis) {
   ]) {
     if (values.has(source)) enquiry[target] = values.get(source);
   }
-  for (const part of (values.get('size_and_quantity') || '').split(/[|\r\n]+/)) {
-    const match = /^\s*(ขนาด|จำนวน)\s*[:：]\s*(.+?)\s*$/.exec(part);
-    if (match?.[2]?.trim()) enquiry[match[1] === 'ขนาด' ? 'size' : 'quantity'] = match[2].trim();
+  // customer_name แบบรวม "ชื่อ: … | บริษัท: …" (ใช้แทนช่อง customer_company ได้)
+  if (/(?:ชื่อ|บริษัท)\s*[:：]/.test(enquiry.name || '')) {
+    const parts = labelledParts(enquiry.name);
+    delete enquiry.name;
+    if (parts['ชื่อ']) enquiry.name = parts['ชื่อ'];
+    if (parts['บริษัท'] && !enquiry.company) enquiry.company = parts['บริษัท'];
   }
+  const sizes = labelledParts(values.get('size_and_quantity'));
+  if (sizes['ขนาด']) enquiry.size = sizes['ขนาด'];
+  if (sizes['จำนวน']) enquiry.quantity = sizes['จำนวน'];
   return enquiry;
 }
 
