@@ -5,6 +5,7 @@ import { getAgentProfile, listProducts, searchProducts } from './sales.js';
 export const MCP_TOOLS = [
   {
     name: 'start_call',
+    annotations: { readOnlyHint: true },
     description: 'เรียกครั้งเดียวตอนเริ่มสาย ได้ทุกอย่างในครั้งเดียว: คำทักทาย บุคลิก คำสั่งเสริม (profile) ข้อมูลลูกค้าจากเบอร์ (customer) สรุปสายล่าสุด (last_call) และรายการสินค้าที่เปิดขายพร้อมคำถามต่อ (products) ใช้ข้อมูลนี้ตลอดสายโดยไม่ต้องเรียกเครื่องมืออื่นซ้ำ',
     inputSchema: {
       type: 'object',
@@ -13,16 +14,19 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_agent_profile',
+    annotations: { readOnlyHint: true },
     description: 'อ่านคำทักทาย บุคลิก และคำสั่งเสริมที่ตั้งจากหน้า AI Agent เรียกหนึ่งครั้งต่อสาย ช่องว่างใช้ค่าของ Botnoi',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'search_products',
+    annotations: { readOnlyHint: true },
     description: 'ค้นสินค้าที่เปิดใช้งาน เมื่อระบุสินค้าที่ลูกค้าสนใจได้แล้วให้ถาม questions ของสินค้านั้นทีละข้อและข้ามข้อมูลที่ทราบแล้ว ผล related หรือ closest ให้ถามยืนยันสินค้าก่อนนำคำถามมาใช้ ใช้ผลค้นหาโดยไม่เดาสต๊อกหรือราคา',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {
     name: 'lookup_customer',
+    annotations: { readOnlyHint: true },
     description: 'ค้นหาข้อมูลลูกค้าจากเบอร์โทร เพื่อให้บอททักชื่อลูกค้าเก่าได้ทันทีตอนรับสาย',
     inputSchema: {
       type: 'object',
@@ -34,6 +38,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_recent_calls_by_phone',
+    annotations: { readOnlyHint: true },
     description: 'ดึงประวัติสรุปสายล่าสุดของเบอร์โทรศัพท์ เพื่อใช้เป็นบริบทการสนทนา',
     inputSchema: {
       type: 'object',
@@ -46,6 +51,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'submit_call_record',
+    annotations: { readOnlyHint: false, destructiveHint: false },
     description: 'บันทึกครั้งเดียวหลังจบสาย สรุปจาก transcript ถ้ายังไม่มี summary และส่งเข้ากลุ่ม LINE ทันที',
     inputSchema: {
       type: 'object',
