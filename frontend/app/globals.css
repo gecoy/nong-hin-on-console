@@ -632,3 +632,16 @@ a { color: inherit; }
 .product-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .product-switch-note { display: block; font-size: 13px; margin-top: 2px; }
 .product-state.on { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+
+/* ---------- Popup animation ---------- */
+.modal-backdrop { animation: backdrop-in .18s ease-out; }
+.modal-backdrop > .modal { animation: modal-in .24s cubic-bezier(.2, .8, .2, 1); }
+.modal-backdrop.closing { animation: backdrop-out .16s ease-in forwards; }
+.modal-backdrop.closing > .modal { animation: modal-out .16s ease-in forwards; }
+@keyframes backdrop-in { from { opacity: 0; } }
+@keyframes backdrop-out { to { opacity: 0; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+@keyframes modal-out { to { opacity: 0; transform: translateY(8px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop, .modal-backdrop > .modal, .modal-backdrop.closing, .modal-backdrop.closing > .modal { animation: none; }
+}

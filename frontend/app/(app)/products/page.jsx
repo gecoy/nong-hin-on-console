@@ -29,6 +29,7 @@ export default function ProductsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     if (isDemoMode) {
@@ -52,9 +53,13 @@ export default function ProductsPage() {
   const categories = [...new Set((products ?? []).map((item) => item.category))].sort((a, b) => a.localeCompare(b, 'th'));
   const visible = (products ?? []).filter((item) => (!category || item.category === category) && normalize(item.name).includes(normalize(query)));
 
+  // ปิด popup แบบมีแอนิเมชันสั้น ๆ (ข้ามถ้าผู้ใช้ตั้งลดการเคลื่อนไหว)
   function close() {
-    setDraft(null);
-    setError('');
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const finish = () => { setDraft(null); setClosing(false); setError(''); };
+    if (reduce) return finish();
+    setClosing(true);
+    setTimeout(finish, 160);
   }
 
   async function save(event) {
@@ -75,7 +80,7 @@ export default function ProductsPage() {
       setProducts(next);
       setCategory('');
       setQuery('');
-      setDraft(null);
+      close();
       setSaved(true);
     } catch (err) {
       setError(err.message);
@@ -118,7 +123,7 @@ export default function ProductsPage() {
         </section>
       ) : !error && <p className="muted" role="status">กำลังโหลดสินค้า…</p>}
       {draft && (
-        <div className="modal-backdrop" onClick={() => !busy && close()}>
+        <div className={'modal-backdrop' + (closing ? ' closing' : '')} onClick={() => !busy && !closing && close()}>
           <form className="modal card product-modal" role="dialog" aria-modal="true" aria-labelledby="product-form-title"
             onSubmit={save} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) close(); }}>
             <div className="product-modal-head">
