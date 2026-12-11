@@ -380,7 +380,7 @@ test('MCP tools/list คืนรายชื่อเครื่องมื�
     assert.equal(res.status, 200);
     const data = await res.json();
     const names = data.result.tools.map((t) => t.name);
-    assert.deepEqual(names, ['get_agent_profile', 'search_products', 'lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
+    assert.deepEqual(names, ['start_call', 'get_agent_profile', 'search_products', 'lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
 
     const getRes = await req('GET', '/api/mcp');
     assert.equal(getRes.status, 200);
@@ -847,4 +847,22 @@ test('ข้อความ LINE แยกรายละเอียดเป�
   const both = buildSummaryText(call, { lang: 'both' });
   assert.equal(both.match(/ชนิดหิน \(Stone\)/g).length, 1);
   assert.doesNotMatch(buildSummaryText(call, { lang: 'th', includeDetails: false }), /ชนิดหิน:/);
+});
+
+test('MCP start_call คืนโปรไฟล์ ลูกค้า สายล่าสุด และสินค้าที่เปิดขายในครั้งเดียว', async () => {
+  const { server, req } = await startApp();
+  try {
+    await req('PUT', '/api/agent-profile', { greeting: 'สวัสดีค่ะ ทดสอบ', persona: '', instructions: '' });
+    await req('POST', '/api/products', { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: 'ดำเรียบ', enabled: true, questions: ['เตรียมพื้นที่แล้วหรือยังคะ'] });
+    await req('POST', '/api/products', { name: 'หินอ่อนเขียว', category: 'หินอ่อน', description: '', enabled: false });
+    await req('POST', '/api/calls', { caller_phone: '0891111187', summary: 'สายก่อนหน้า', topic: 'สอบถามสินค้า' });
+    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'start_call', arguments: { phone: '0891111187' } } });
+    const data = JSON.parse((await res.json()).result.content[0].text);
+    assert.equal(data.profile.greeting, 'สวัสดีค่ะ ทดสอบ');
+    assert.equal(data.last_call.summary, 'สายก่อนหน้า');
+    assert.deepEqual(data.products.map((p) => p.name), ['แกรนิตดำ']);
+    assert.deepEqual(data.products[0].questions, ['เตรียมพื้นที่แล้วหรือยังคะ']);
+    const noPhone = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'start_call', arguments: {} } });
+    assert.equal(JSON.parse((await noPhone.json()).result.content[0].text).customer, null);
+  } finally { server.close(); }
 });

@@ -1,8 +1,16 @@
 import { normalizePhone } from './phone.js';
 import { lookupCaller, submitCallRecord } from './pipeline.js';
-import { getAgentProfile, searchProducts } from './sales.js';
+import { getAgentProfile, listProducts, searchProducts } from './sales.js';
 
 export const MCP_TOOLS = [
+  {
+    name: 'start_call',
+    description: 'เรียกครั้งเดียวตอนเริ่มสาย ได้ทุกอย่างในครั้งเดียว: คำทักทาย บุคลิก คำสั่งเสริม (profile) ข้อมูลลูกค้าจากเบอร์ (customer) สรุปสายล่าสุด (last_call) และรายการสินค้าที่เปิดขายพร้อมคำถามต่อ (products) ใช้ข้อมูลนี้ตลอดสายโดยไม่ต้องเรียกเครื่องมืออื่นซ้ำ',
+    inputSchema: {
+      type: 'object',
+      properties: { phone: { type: 'string', description: 'callerNumber ของสายนี้ ถ้ามี' } },
+    },
+  },
   {
     name: 'get_agent_profile',
     description: 'อ่านคำทักทาย บุคลิก และคำสั่งเสริมที่ตั้งจากหน้า AI Agent เรียกหนึ่งครั้งต่อสาย ช่องว่างใช้ค่าของ Botnoi',
@@ -80,7 +88,32 @@ export const MCP_TOOLS = [
   },
 ];
 
+const brief = (value, max) => (typeof value === 'string' && value.length > max ? `${value.slice(0, max - 1)}…` : value || '');
+
+// ทุกอย่างที่บอทต้องใช้ในสาย รวมเป็นการเรียกครั้งเดียว ลดจำนวนรอบที่บอทต้องหยุดรอเครื่องมือ
+async function startCall(repo, rawPhone) {
+  const phone = rawPhone ? normalizePhone(rawPhone) : null;
+  const [profile, products, caller, recent] = await Promise.all([
+    getAgentProfile(repo),
+    listProducts(repo),
+    phone ? lookupCaller(repo, phone) : null,
+    phone ? repo.listCallsByPhone(phone, 1) : [],
+  ]);
+  const customer = caller?.customer;
+  const last = recent?.[0];
+  return {
+    profile,
+    customer: customer ? { name: customer.name, company: customer.company ?? null, note: customer.note ?? null } : null,
+    last_call: last ? { started_at: last.started_at, topic: last.topic ?? null, summary: brief(last.summary, 300) } : null,
+    products: products.filter(({ enabled }) => enabled).slice(0, 60).map(({ name, category, description, questions }) => ({
+      name, category, description: brief(description, 160), questions: questions ?? [],
+    })),
+    note: 'ห้ามบอกราคา ถ้าลูกค้าพูดถึงสินค้าที่ไม่อยู่ใน products ให้ถามยืนยันชื่อ แล้วเก็บรายละเอียดส่งฝ่ายขาย',
+  };
+}
+
 async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
+  if (name === 'start_call') return startCall(repo, args.phone);
   if (name === 'get_agent_profile') return getAgentProfile(repo);
   if (name === 'search_products') return searchProducts(repo, args.query);
 
