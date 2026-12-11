@@ -8,7 +8,7 @@ import { Brand, BrandMark, Veins } from './Brand.jsx';
 import { isDemoMode } from '@/lib/supabase.js';
 import { displayName, useAuth } from '@/lib/auth.jsx';
 import { useData } from '@/lib/store.jsx';
-import { durationSec } from '@/lib/format.js';
+import { MONTHLY_MINUTES, bangkokDay, durationSec, loadLowMinutes } from '@/lib/format.js';
 
 export const APP_LINKS = [
   { href: '/dashboard', label: 'Dashboard', icon: GridIcon },
@@ -27,6 +27,15 @@ export default function Sidebar() {
   const [clock, setClock] = useState(() => Date.now());
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [preferenceLoaded, setPreferenceLoaded] = useState(false);
+  const [lowMinutes, setLowMinutes] = useState(null);
+
+  useEffect(() => {
+    const load = () => setLowMinutes(loadLowMinutes());
+    load();
+    window.addEventListener('nong-hinon-settings', load);
+    window.addEventListener('storage', load);
+    return () => { window.removeEventListener('nong-hinon-settings', load); window.removeEventListener('storage', load); };
+  }, []);
 
   useEffect(() => {
     const saved = window.localStorage.getItem('nong-hin-on-sidebar-collapsed');
@@ -45,7 +54,8 @@ export default function Sidebar() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const usedSeconds = calls.reduce((total, call) => {
+  const month = bangkokDay(clock).slice(0, 7);
+  const usedSeconds = calls.filter((call) => call.started_at && bangkokDay(Date.parse(call.started_at)).startsWith(month)).reduce((total, call) => {
     const seconds = call.ended_at
       ? durationSec(call)
       : ['received', 'transcribed', 'summarized'].includes(call.stage)
@@ -54,9 +64,10 @@ export default function Sidebar() {
     return total + seconds;
   }, 0);
   const usedMinutes = Math.ceil(usedSeconds / 60);
-  const minuteLimit = 300;
+  const minuteLimit = MONTHLY_MINUTES;
   const remainingMinutes = Math.max(0, minuteLimit - usedMinutes);
   const usagePercent = Math.min(100, (usedMinutes / minuteLimit) * 100);
+  const lowOnMinutes = lowMinutes !== null && lowMinutes > 0 && remainingMinutes <= lowMinutes;
   const failedCalls = calls.filter((call) => call.stage === 'failed').length;
   const activeCalls = calls.filter((call) => ['received', 'transcribed', 'summarized'].includes(call.stage)).length;
 
@@ -220,9 +231,9 @@ export default function Sidebar() {
             <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{remainingMinutes.toLocaleString('th-TH')} / {minuteLimit.toLocaleString('th-TH')}</strong>
           </div>
           <div role="progressbar" aria-label="นาทีที่ใช้ไปจากโควตารายเดือน" aria-valuemin={0} aria-valuemax={minuteLimit} aria-valuenow={Math.min(minuteLimit, usedMinutes)} style={{ height: 6, borderRadius: 999, overflow: 'hidden', background: 'rgba(255,255,255,.12)' }}>
-            <span style={{ display: 'block', width: `${usagePercent}%`, height: '100%', borderRadius: 999, background: usagePercent >= 90 ? '#D98B55' : '#C7A45E', transition: 'width .2s ease' }} />
+            <span style={{ display: 'block', width: `${usagePercent}%`, height: '100%', borderRadius: 999, background: lowOnMinutes || usagePercent >= 90 ? '#D98B55' : '#C7A45E', transition: 'width .2s ease' }} />
           </div>
-          <span style={{ fontSize: 10, color: '#A3A6AD' }}>ใช้ไป {usedMinutes.toLocaleString('th-TH')} นาทีในเดือนนี้</span>
+          <span style={{ fontSize: 10, color: lowOnMinutes ? '#F0B48A' : '#A3A6AD' }}>{lowOnMinutes ? (remainingMinutes === 0 ? 'นาทีหมดแล้ว · ติดต่อทีมเพื่อเติมนาที' : 'นาทีใกล้หมด · ติดต่อทีมเพื่อเติมนาที') : `ใช้ไป ${usedMinutes.toLocaleString('th-TH')} นาทีในเดือนนี้`}</span>
         </div>
         {isDemoMode && <span className="demo-badge">โหมดข้อมูลตัวอย่าง</span>}
       </div>

@@ -2,12 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
-import { ChatIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
+import { ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
-import { LINE_TEXT_LIMIT } from '@/lib/format.js';
+import {
+  DAY_LABELS, DEFAULT_LOW_MINUTES, LINE_TEXT_LIMIT, MONTHLY_MINUTES, loadLowMinutes, loadSchedule, saveLocalSettings,
+} from '@/lib/format.js';
 import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
+const WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DEFAULT_PREFS = { lang: 'both', includePhone: true };
 const SAMPLE_PHONE = '081-111-4521';
 const SAMPLE = {
@@ -37,6 +40,36 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
+  const [schedule, setSchedule] = useState(null);
+  const [lowMinutes, setLowMinutes] = useState(String(DEFAULT_LOW_MINUTES));
+  const [hoursDirty, setHoursDirty] = useState(false);
+
+  useEffect(() => {
+    setSchedule(loadSchedule());
+    setLowMinutes(String(loadLowMinutes()));
+  }, []);
+
+  function setDay(key, patch) {
+    setSchedule((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
+    setHoursDirty(true);
+  }
+
+  function saveHours(event) {
+    event.preventDefault();
+    const bad = WEEK.find((key) => schedule[key].on && schedule[key].open >= schedule[key].close);
+    if (bad) {
+      setNotice({ ok: false, text: `วัน${DAY_LABELS[bad]}: เวลาปิดต้องหลังเวลาเปิด` });
+      return;
+    }
+    const minutes = Number(lowMinutes);
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MONTHLY_MINUTES) {
+      setNotice({ ok: false, text: `ตั้งการแจ้งเตือนได้ 0 ถึง ${MONTHLY_MINUTES} นาที` });
+      return;
+    }
+    saveLocalSettings({ schedule, lowMinutes: minutes });
+    setHoursDirty(false);
+    setNotice({ ok: true, text: 'บันทึกเวลาทำการและการแจ้งเตือนนาทีแล้ว' });
+  }
 
   useEffect(() => {
     if (demo) {
@@ -172,6 +205,42 @@ export default function SettingsPage() {
             <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
           )}
 
+          <form className="card settings-card" aria-labelledby="hours-title" onSubmit={saveHours}>
+            <div className="settings-head">
+              <span className="settings-icon"><ClockIcon width={22} height={22} /></span>
+              <div>
+                <h2 id="hours-title">เวลาทำการและการแจ้งเตือน</h2>
+                <p>ใช้แยกสายในเวลาและนอกเวลาทำการบน Dashboard</p>
+              </div>
+            </div>
+            {schedule && (
+              <div className="hours-table" role="group" aria-label="เวลาทำการรายสัปดาห์" style={{ display: 'grid', gap: 8 }}>
+                {WEEK.map((key) => (
+                  <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px,1fr) auto auto', gap: 10, alignItems: 'center' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}>
+                      <input type="checkbox" checked={schedule[key].on} onChange={(e) => setDay(key, { on: e.target.checked })} />
+                      {DAY_LABELS[key]}
+                    </label>
+                    {schedule[key].on ? (
+                      <>
+                        <input type="time" aria-label={`เวลาเปิดวัน${DAY_LABELS[key]}`} value={schedule[key].open} onChange={(e) => setDay(key, { open: e.target.value })} />
+                        <input type="time" aria-label={`เวลาปิดวัน${DAY_LABELS[key]}`} value={schedule[key].close} onChange={(e) => setDay(key, { close: e.target.value })} />
+                      </>
+                    ) : <span className="muted small" style={{ gridColumn: 'span 2' }}>ปิดทำการ</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+            <label className="input-group">
+              แจ้งเตือนเมื่อนาทีเหลือไม่เกิน (นาที)
+              <input type="number" inputMode="numeric" min={0} max={MONTHLY_MINUTES} step={1} value={lowMinutes} onChange={(e) => { setLowMinutes(e.target.value); setHoursDirty(true); }} />
+              <span className="hint">แพ็กเกจ {MONTHLY_MINUTES} นาทีต่อเดือน · ใส่ 0 เพื่อปิดการแจ้งเตือน</span>
+            </label>
+            <p className="hint">ค่านี้เก็บไว้ในเบราว์เซอร์เครื่องนี้</p>
+            <div className="actions">
+              <button type="submit" className="btn btn-gold" disabled={!hoursDirty}>บันทึกเวลาทำการ</button>
+            </div>
+          </form>
           <section className="card settings-card settings-forwarding" aria-labelledby="forwarding-title">
             <div className="settings-head">
               <span className="settings-icon"><PhoneIcon width={22} height={22} /></span>

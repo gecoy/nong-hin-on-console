@@ -12,7 +12,7 @@ import {
 } from '@/components/Icons.jsx';
 import { formatPhone } from '@/lib/phone.js';
 import {
-  ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, callerCompany, callerName, durationSec, formatDate,
+  DAY_KEYS, DEFAULT_SCHEDULE, ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, loadLowMinutes, loadSchedule, monthMinutesUsed, callerCompany, callerName, durationSec, formatDate,
   formatDuration, formatLongToday, formatTime, greeting, initialOf, isToday, needsFollowUp,
 } from '@/lib/format.js';
 
@@ -28,18 +28,7 @@ const STAGE_TEXT = {
 };
 
 // ---------- เวลาทำการ (อ่านจากหน้าตั้งค่า ถ้ายังไม่เคยตั้ง ใช้ จ.–ศ. 9:00–17:00) ----------
-const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const DEFAULT_SCHEDULE = Object.fromEntries(DAY_KEYS.map((d, i) => [d, { on: i >= 1 && i <= 5, open: '09:00', close: '17:00' }]));
 const toMin = (hhmm) => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
-
-function loadSchedule() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('nong-hinon-settings') || '{}');
-    return saved.schedule ? { ...DEFAULT_SCHEDULE, ...saved.schedule } : DEFAULT_SCHEDULE;
-  } catch {
-    return DEFAULT_SCHEDULE;
-  }
-}
 
 const BUCKETS = [
   { key: 'office', label: 'ในเวลาทำการ', color: '#CFC8BC' },
@@ -124,8 +113,15 @@ export default function Dashboard() {
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE);
+  const [lowMinutes, setLowMinutes] = useState(null);
 
-  useEffect(() => { setSchedule(loadSchedule()); }, []);
+  useEffect(() => {
+    const load = () => { setSchedule(loadSchedule()); setLowMinutes(loadLowMinutes()); };
+    load();
+    window.addEventListener('nong-hinon-settings', load);
+    window.addEventListener('storage', load);
+    return () => { window.removeEventListener('nong-hinon-settings', load); window.removeEventListener('storage', load); };
+  }, []);
 
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const todayCalls = useMemo(() => calls.filter((c) => isToday(c.started_at)), [calls]);
@@ -159,7 +155,7 @@ export default function Dashboard() {
 
   const stats = useMemo(() => {
     const totalSec = todayCalls.reduce((s, c) => s + durationSec(c), 0);
-    const monthMin = Math.round(calls.reduce((s, c) => s + durationSec(c), 0) / 60);
+    const monthMin = monthMinutesUsed(calls);
     return {
       total: todayCalls.length,
       avg: todayCalls.length ? (totalSec / todayCalls.length / 60).toFixed(1) : '0',
@@ -210,6 +206,13 @@ export default function Dashboard() {
       </header>
 
       {error && <div className="alert">โหลดข้อมูลไม่สำเร็จ: {error}</div>}
+      {lowMinutes !== null && lowMinutes > 0 && !loading && stats.left <= lowMinutes && (
+        <div className="alert" role="alert">
+          {stats.left === 0
+            ? `นาทีของเดือนนี้หมดแล้ว (${MONTHLY_MINUTES} นาที) บอทจะรับสายไม่ได้จนกว่าจะเติมนาที`
+            : `นาทีใกล้หมด เหลือ ${stats.left} นาที จาก ${MONTHLY_MINUTES} นาที (แจ้งเตือนเมื่อเหลือไม่เกิน ${lowMinutes} นาที)`}
+        </div>
+      )}
 
       <section className="hero-banner" aria-label="สถานะน้องหินอ่อน">
         <Veins opacity={0.09} />

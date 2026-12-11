@@ -89,8 +89,47 @@ export function initialOf(name) {
   return (name || '?').replace(/^คุณ/, '').trim().charAt(0) || '?';
 }
 
-// แพ็กเกจนาทีของลูกค้า (ตัวอย่าง: 300 นาทีต่อเดือน)
-export const MONTHLY_MINUTES = 300;
+// แพ็กเกจนาทีของลูกค้า (ร่างราคา 4,000 บาท / 800 นาที)
+export const MONTHLY_MINUTES = 800;
+
+// นาทีที่ใช้ในเดือนนี้ (เวลาไทย) นับเฉพาะสายที่วางแล้ว
+export function monthMinutesUsed(calls, now = Date.now()) {
+  const month = bangkokDay(now).slice(0, 7);
+  const seconds = calls
+    .filter((call) => call.started_at && bangkokDay(Date.parse(call.started_at)).startsWith(month))
+    .reduce((total, call) => total + durationSec(call), 0);
+  return Math.ceil(seconds / 60);
+}
+
+// ---------- ค่าที่ตั้งในหน้าตั้งค่า (เก็บในเบราว์เซอร์) ----------
+export const SETTINGS_STORAGE_KEY = 'nong-hinon-settings';
+export const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+export const DAY_LABELS = { mon: 'จันทร์', tue: 'อังคาร', wed: 'พุธ', thu: 'พฤหัสบดี', fri: 'ศุกร์', sat: 'เสาร์', sun: 'อาทิตย์' };
+export const DEFAULT_SCHEDULE = Object.fromEntries(DAY_KEYS.map((d, i) => [d, { on: i >= 1 && i <= 5, open: '09:00', close: '17:00' }]));
+export const DEFAULT_LOW_MINUTES = 100;
+
+function readSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadSchedule() {
+  const saved = readSettings().schedule;
+  return saved ? { ...DEFAULT_SCHEDULE, ...saved } : DEFAULT_SCHEDULE;
+}
+
+export function loadLowMinutes() {
+  const value = Number(readSettings().lowMinutes);
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_LOW_MINUTES;
+}
+
+export function saveLocalSettings(patch) {
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...readSettings(), ...patch }));
+  window.dispatchEvent(new Event('nong-hinon-settings'));
+}
 
 // โควตาข้อความ LINE ของลูกค้า (ตัวอย่างสำหรับเดโม ของจริงดึงจาก LINE API: GET /v2/bot/message/quota และ /quota/consumption)
 export const DEMO_LINE_QUOTA = { plan: 'แพ็กเกจฟรี', limit: 300, used: 300, groupMembers: 6 };
