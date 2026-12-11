@@ -212,6 +212,7 @@ export default function SettingsPage() {
       <div hidden={section !== 'hours'}><BusinessHoursCard onNotice={setNotice} /></div>
 
       {section === 'line' && (
+        <div className="line-section">
         <section className="card settings-card" aria-labelledby="line-title" aria-busy={updating}>
           <div className="settings-head">
             <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
@@ -259,10 +260,12 @@ export default function SettingsPage() {
             </p>
           )}
         </section>
+        {showChat && <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />}
+        </div>
       )}
 
       {section === 'summary' && (
-        <section className="card settings-card" aria-labelledby="summary-title">
+        <section className="card settings-card summary-compact" aria-labelledby="summary-title">
           <div className="settings-head">
             <span className="settings-icon"><GlobeIcon width={22} height={22} /></span>
             <div>
@@ -271,6 +274,8 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          <div className="summary-body">
+          <div className="summary-controls">
           <label className="input-group">
             ภาษาสรุป
             <select value={form.lang} disabled={checking || saving} onChange={(event) => setForm({ ...form, lang: event.target.value })}>
@@ -288,6 +293,13 @@ export default function SettingsPage() {
             </span>
           </label>
 
+          <div className="actions">
+            <button type="button" className="btn btn-gold" onClick={save} disabled={!dirty || saving || (!demo && !lineStatus)}>
+              {saving ? 'กำลังบันทึก…' : 'บันทึกรูปแบบสรุป'}
+            </button>
+          </div>
+          </div>
+          <div className="summary-preview">
           <div className="block-head">
             <span className="section-label">ตัวอย่างข้อความใน LINE</span>
             <span className="hint">{preview.join('\n\n').length.toLocaleString()} / {LINE_TEXT_LIMIT.toLocaleString()} ตัวอักษร</span>
@@ -295,17 +307,12 @@ export default function SettingsPage() {
           <div className="line-preview">
             {preview.map((text) => <div key={text} className="line-bubble">{text}</div>)}
           </div>
-          <div className="actions">
-            <button type="button" className="btn btn-gold" onClick={save} disabled={!dirty || saving || (!demo && !lineStatus)}>
-              {saving ? 'กำลังบันทึก…' : 'บันทึกรูปแบบสรุป'}
-            </button>
+          </div>
           </div>
         </section>
       )}
 
-      {section === 'line' && showChat && (
-        <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
-      )}
+
 
       {section === 'forwarding' && (
         <section className="card settings-note" aria-label="วิธีตั้งค่าโอนสาย">

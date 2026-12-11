@@ -68,7 +68,7 @@ export default function LineGroupChat({ group, request }) {
   }
 
   return (
-    <section className="card settings-card" aria-labelledby="line-chat-title">
+    <section className="card settings-card line-chat-card" aria-labelledby="line-chat-title">
       <div className="settings-head">
         <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
         <div>
@@ -90,7 +90,7 @@ export default function LineGroupChat({ group, request }) {
         <form className="line-chat-compose" onSubmit={send}>
           <label className="input-group">
             ข้อความที่จะส่งเข้า LINE
-            <textarea rows={3} maxLength={LINE_TEXT_LIMIT} value={text} disabled={sending} onChange={(event) => {
+            <textarea rows={2} maxLength={LINE_TEXT_LIMIT} value={text} disabled={sending} onChange={(event) => {
               retryKey.current = null;
               setText(event.target.value);
             }} />
