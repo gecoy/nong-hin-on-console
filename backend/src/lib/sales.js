@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { httpError } from './pipeline.js';
 
 const PRODUCT_PREFIX = 'sales-product:';
+const CATEGORY_PREFIX = 'sales-category:';
 const FOLLOW_UP_PREFIX = 'sales-follow-up:';
 const AGENT_PROFILE_KEY = 'sales-agent-profile';
 const WORKSPACE_KEY = 'workspace_prefs';
@@ -33,18 +34,71 @@ export async function listProducts(repo) {
     .sort((a, b) => a.name.localeCompare(b.name, 'th'));
 }
 
+function categoryKey(name) {
+  return name.trim().normalize('NFC').toLocaleLowerCase('th');
+}
+
+export async function listCategories(repo) {
+  const [stored, products] = await Promise.all([repo.listSettings(CATEGORY_PREFIX), listProducts(repo)]);
+  const categories = new Map();
+  for (const { value } of stored) categories.set(categoryKey(value), value);
+  for (const { category } of products) {
+    const key = categoryKey(category);
+    if (!categories.has(key)) categories.set(key, category);
+  }
+  return [...categories.values()].sort((a, b) => a.localeCompare(b, 'th'));
+}
+
+export async function createCategory(repo, input) {
+  const name = text(input?.name, 80, 'หมวดหมู่', true);
+  const canonical = categoryKey(name);
+  if ((await listCategories(repo)).some((category) => categoryKey(category) === canonical)) {
+    throw httpError(409, 'มีหมวดหมู่นี้แล้ว');
+  }
+  const key = CATEGORY_PREFIX + createHash('sha256').update(canonical).digest('hex');
+  if (!(await repo.createSetting(key, name))) throw httpError(409, 'มีหมวดหมู่นี้แล้ว');
+  return { name };
+}
+
+function productQuestions(input) {
+  if (!Array.isArray(input) || input.length > 8 || input.some((item) => typeof item !== 'string')) {
+    throw httpError(400, 'ระบุคำถามได้สูงสุด 8 ข้อ');
+  }
+  return input.map((item) => text(item, 200, 'คำถามแต่ละข้อ')).filter(Boolean);
+}
+
+async function changeProduct(repo, id, changes) {
+  const key = PRODUCT_PREFIX + validId(id);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const previous = await repo.getSetting(key);
+    if (!previous) throw httpError(404, 'ไม่พบสินค้า');
+    const next = { ...previous, ...changes };
+    const result = await repo.replaceSetting(key, previous, next);
+    if (result) return result.value;
+  }
+  throw httpError(409, 'สินค้าถูกแก้พร้อมกัน กรุณาลองอีกครั้ง');
+}
+
 export async function saveProduct(repo, id, input) {
-  if (id && !(await repo.getSetting(PRODUCT_PREFIX + validId(id)))) throw httpError(404, 'ไม่พบสินค้า');
-  if (typeof input?.enabled !== 'boolean') throw httpError(400, 'กรุณาระบุสถานะสินค้า');
-  const product = {
-    id: id || randomUUID(),
-    name: text(input.name, 120, 'ชื่อสินค้า', true),
-    category: text(input.category, 80, 'หมวดหมู่', true),
-    description: text(input.description, 2000, 'รายละเอียด'),
-    enabled: input.enabled,
+  if ((!id || input?.enabled !== undefined) && typeof input?.enabled !== 'boolean') {
+    throw httpError(400, 'กรุณาระบุสถานะสินค้า');
+  }
+  const changes = {
+    name: text(input?.name, 120, 'ชื่อสินค้า', true),
+    category: text(input?.category, 80, 'หมวดหมู่', true),
+    description: text(input?.description, 2000, 'รายละเอียด'),
+    ...(input?.enabled !== undefined && { enabled: input.enabled }),
+    ...(input?.questions !== undefined && { questions: productQuestions(input.questions) }),
   };
+  if (id) return changeProduct(repo, id, changes);
+  const product = { id: randomUUID(), questions: [], ...changes };
   await repo.setSetting(PRODUCT_PREFIX + product.id, product);
   return product;
+}
+
+export function toggleProduct(repo, id, enabled) {
+  if (typeof enabled !== 'boolean') throw httpError(400, 'กรุณาระบุสถานะสินค้า');
+  return changeProduct(repo, id, { enabled });
 }
 
 const clean = (value) => String(value || '').normalize('NFC').toLocaleLowerCase('th');
@@ -91,7 +145,10 @@ export async function searchProducts(repo, input) {
   return {
     match,
     note: match === 'closest' ? 'ไม่พบสินค้าตรงคำค้น นี่คือรายการที่ใกล้เคียงที่สุด ให้ถามลูกค้ายืนยันก่อนใช้' : undefined,
-    products: found.slice(0, 8).map(({ id, name, category, description }) => ({ id, name, category, description })),
+    question_guidance: 'ใช้ questions หลังระบุสินค้าที่ลูกค้าสนใจได้แล้ว ถามทีละข้อและข้ามข้อที่ลูกค้าตอบไปแล้ว เมื่อสินค้าไม่ชัดให้ถามยืนยันชื่อสินค้าก่อน',
+    products: found.slice(0, 8).map(({ id, name, category, description, questions }) => ({
+      id, name, category, description, questions: questions ?? [],
+    })),
   };
 }
 

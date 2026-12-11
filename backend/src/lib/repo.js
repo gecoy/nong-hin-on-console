@@ -32,6 +32,12 @@ export function createSupabaseRepo(url, serviceKey) {
     )) || [],
     getSetting: async (key) => (await one(db.from('settings').select('value').eq('key', key).maybeSingle()))?.value ?? null,
     setSetting: (key, value) => one(db.from('settings').upsert({ key, value, updated_at: new Date().toISOString() })),
+    createSetting: (key, value) => one(db.from('settings')
+      .upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: 'key', ignoreDuplicates: true })
+      .select('key').maybeSingle()),
+    replaceSetting: (key, previous, value) => one(db.from('settings')
+      .update({ value, updated_at: new Date().toISOString() })
+      .eq('key', key).eq('value', JSON.stringify(previous)).select('value').maybeSingle()),
     async listSettings(prefix) {
       const rows = [];
       const pageSize = 500;
@@ -96,6 +102,16 @@ export function createMemoryRepo(seed = {}) {
     },
     async getSetting(key) { return settings.has(key) ? settings.get(key) : null; },
     async setSetting(key, value) { settings.set(key, value); },
+    async createSetting(key, value) {
+      if (settings.has(key)) return null;
+      settings.set(key, value);
+      return { key };
+    },
+    async replaceSetting(key, previous, value) {
+      if (settings.get(key) !== previous) return null;
+      settings.set(key, value);
+      return { value };
+    },
     async listSettings(prefix) {
       return [...settings].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }));
     },

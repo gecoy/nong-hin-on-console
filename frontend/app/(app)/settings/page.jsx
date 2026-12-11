@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
-import { ChatIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
+import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import BusinessHoursCard from '@/components/BusinessHoursCard.jsx';
 import { LINE_TEXT_LIMIT } from '@/lib/format.js';
@@ -16,6 +16,12 @@ const SAMPLE = {
   th: 'สายเข้า 14:32 · ลูกค้าใหม่ · 081-111-4521\nสนใจแกรนิตดำ ขนาด 60 × 60 ซม. จำนวน 20 แผ่น จัดส่งที่บางนา ขอให้ฝ่ายขายติดต่อกลับพร้อมใบเสนอราคา',
   en: 'Call 14:32 · New customer · 081-111-4521\nAsked about 20 black granite tiles, 60 × 60 cm, delivered to Bang Na. Sales should follow up with a quotation.',
 };
+const SECTIONS = [
+  { id: 'line', title: 'LINE Official Account', detail: 'สถานะการเชื่อมต่อ ส่งข้อความทดสอบ และแชทกลุ่ม', Icon: ChatIcon },
+  { id: 'summary', title: 'รูปแบบสรุปการโทร', detail: 'เลือกภาษาและข้อมูลที่แสดงในข้อความสรุป', Icon: GlobeIcon },
+  { id: 'hours', title: 'เวลาทำการและการแจ้งเตือน', detail: 'กำหนดเวลารายวันและระดับนาทีคงเหลือที่ให้เตือน', Icon: ClockIcon },
+  { id: 'forwarding', title: 'โอนสายจากเบอร์เดิม', detail: 'ดูขั้นตอนที่ทีมงานช่วยตั้งค่าและทดสอบ', Icon: PhoneIcon },
+];
 
 function demoPrefs() {
   try {
@@ -54,6 +60,17 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
+  const [section, setSection] = useState('');
+  const sectionHeading = useRef(null);
+  const previousTile = useRef(null);
+
+  useEffect(() => {
+    if (section) sectionHeading.current?.focus();
+    else if (previousTile.current) {
+      document.getElementById(`settings-tile-${previousTile.current}`)?.focus();
+      previousTile.current = null;
+    }
+  }, [section]);
 
   useEffect(() => {
     if (demo) {
@@ -143,8 +160,14 @@ export default function SettingsPage() {
     <main className="main">
       <header className="page-header">
         <div className="page-title">
-          <h1>ตั้งค่า</h1>
-          <p className="muted">เวลาทำการ การแจ้งเตือน และการส่งสรุปเข้า LINE ฝ่ายขาย</p>
+          {section && (
+            <button type="button" className="link-btn settings-back" onClick={() => {
+              previousTile.current = section;
+              setSection('');
+              setNotice(null);
+            }}><ArrowRightIcon width={16} height={16} />กลับไปหน้าตั้งค่า</button>
+          )}
+          <h1 ref={sectionHeading} tabIndex={-1}>{SECTIONS.find(({ id }) => id === section)?.title ?? 'ตั้งค่า'}</h1>
         </div>
       </header>
 
@@ -155,9 +178,24 @@ export default function SettingsPage() {
         </div>
       )}
 
-      <BusinessHoursCard onNotice={setNotice} />
+      {!section && (
+        <div className="settings-grid" aria-label="หมวดตั้งค่า">
+          {SECTIONS.map(({ id, title, detail, Icon }) => (
+            <button key={id} id={`settings-tile-${id}`} type="button" className="card settings-tile" onClick={() => {
+              setNotice(null);
+              setSection(id);
+            }}>
+              <span className={`settings-icon${id === 'line' ? ' line' : ''}`} aria-hidden="true"><Icon width={22} height={22} /></span>
+              <span><strong>{title}</strong><small>{detail}</small></span>
+              <ArrowRightIcon className="settings-tile-arrow" width={18} height={18} aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
 
-      <div className="settings-grid">
+      <div hidden={section !== 'hours'}><BusinessHoursCard onNotice={setNotice} /></div>
+
+      {section === 'line' && (
         <section className="card settings-card" aria-labelledby="line-title" aria-busy={updating}>
           <div className="settings-head">
             <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
@@ -205,7 +243,9 @@ export default function SettingsPage() {
             </p>
           )}
         </section>
+      )}
 
+      {section === 'summary' && (
         <section className="card settings-card" aria-labelledby="summary-title">
           <div className="settings-head">
             <span className="settings-icon"><GlobeIcon width={22} height={22} /></span>
@@ -245,19 +285,21 @@ export default function SettingsPage() {
             </button>
           </div>
         </section>
-      </div>
+      )}
 
-      {showChat && (
+      {section === 'line' && showChat && (
         <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
       )}
 
-      <section className="card settings-note" aria-labelledby="forwarding-title">
-        <span className="settings-icon"><PhoneIcon width={20} height={20} /></span>
-        <div>
-          <h2 id="forwarding-title">โอนสายจากเบอร์มือถือเดิม</h2>
-          <p>ทีมงานจะช่วยยืนยันเบอร์ปลายทาง ตั้งค่าโอนสาย และโทรทดสอบร่วมกับคุณ</p>
-        </div>
-      </section>
+      {section === 'forwarding' && (
+        <section className="card settings-note" aria-label="วิธีตั้งค่าโอนสาย">
+          <span className="settings-icon"><PhoneIcon width={20} height={20} /></span>
+          <div>
+            <h2>ตั้งค่ากับทีมงาน</h2>
+            <p>ทีมงานจะช่วยยืนยันเบอร์ปลายทาง ตั้งค่าโอนสาย และโทรทดสอบร่วมกับคุณ</p>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

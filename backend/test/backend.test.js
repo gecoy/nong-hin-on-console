@@ -389,10 +389,11 @@ test('MCP tools/list คืนรายชื่อเครื่องมื�
   } finally { server.close(); }
 });
 
-test('staff จัดการสินค้า และ MCP ค้นได้เฉพาะสินค้าที่เปิดใช้งาน', async () => {
+test('staff จัดการสินค้า และ MCP ส่งคำถามเฉพาะสินค้าที่เปิดใช้งาน', async () => {
   const { server, req } = await startApp();
   try {
-    const input = { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: 'ผิวขัดเงา', enabled: true };
+    const questions = ['หน้างานเตรียมพื้นที่แล้วหรือยังคะ?', 'ต้องการรับของภายในวันไหนคะ?'];
+    const input = { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: 'ผิวขัดเงา', enabled: true, questions };
     const created = await req('POST', '/api/products', input);
     assert.equal(created.status, 201);
     const product = await created.json();
@@ -402,11 +403,39 @@ test('staff จัดการสินค้า และ MCP ค้นได�
       } });
       return JSON.parse((await res.json()).result.content[0].text).products;
     };
-    assert.deepEqual((await search()).map(({ id }) => id), [product.id]);
-    assert.equal((await req('PUT', `/api/products/${product.id}`, { ...input, enabled: false })).status, 200);
+    assert.deepEqual((await search()).map(({ id, questions }) => ({ id, questions })), [{ id: product.id, questions }]);
+    const url = `/api/products/${product.id}`;
+    const [toggle, edit] = await Promise.all([
+      req('PATCH', url, { enabled: false }),
+      req('PUT', url, { name: input.name, category: input.category, description: 'ผิวด้าน' }),
+    ]);
+    assert.equal(toggle.status, 200);
+    assert.equal(edit.status, 200);
     assert.deepEqual(await search(), []);
-    assert.equal((await (await req('GET', '/api/products')).json())[0].enabled, false);
+    const [saved] = await (await req('GET', '/api/products')).json();
+    assert.equal(saved.enabled, false);
+    assert.equal(saved.description, 'ผิวด้าน');
+    assert.deepEqual(saved.questions, questions);
+    assert.equal((await req('PATCH', url, { enabled: 'true' })).status, 400);
     assert.equal((await req('POST', '/api/products', { ...input, name: '' })).status, 400);
+    assert.equal((await req('POST', '/api/products', { ...input, questions: ['ก'.repeat(201)] })).status, 400);
+  } finally { server.close(); }
+});
+
+test('หมวดหมู่สินค้าเดิมและหมวดที่ยังไม่มีสินค้าแสดงร่วมกันโดยไม่ซ้ำ', async () => {
+  const { server, req } = await startApp();
+  try {
+    const url = '/api/product-categories';
+    const product = await req('POST', '/api/products', { name: 'แกรนิตดำ', category: 'หินแกรนิต', enabled: true });
+    assert.equal(product.status, 201);
+    assert.equal((await req('POST', url, { name: ' หินแกรนิต ' })).status, 409);
+    const created = await Promise.all([
+      req('POST', url, { name: 'Exterior' }),
+      req('POST', url, { name: 'EXTERIOR' }),
+    ]);
+    assert.deepEqual(created.map(({ status }) => status).sort(), [201, 409]);
+    const result = await req('GET', url);
+    assert.deepEqual((await result.json()).map((name) => name.toLowerCase()).sort(), ['exterior', 'หินแกรนิต']);
   } finally { server.close(); }
 });
 
