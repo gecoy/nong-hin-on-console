@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { SearchIcon } from '@/components/Icons.jsx';
+import { SearchIcon, XIcon } from '@/components/Icons.jsx';
 import { bangkokDay } from '@/lib/format.js';
 import { useData } from '@/lib/store.jsx';
 import { isDemoMode } from '@/lib/supabase.js';
@@ -52,6 +52,11 @@ export default function ProductsPage() {
   const categories = [...new Set((products ?? []).map((item) => item.category))].sort((a, b) => a.localeCompare(b, 'th'));
   const visible = (products ?? []).filter((item) => (!category || item.category === category) && normalize(item.name).includes(normalize(query)));
 
+  function close() {
+    setDraft(null);
+    setError('');
+  }
+
   async function save(event) {
     event.preventDefault();
     if (busy) return;
@@ -85,19 +90,8 @@ export default function ProductsPage() {
         <div className="page-title"><h1>สินค้า</h1><p className="muted">จัดการข้อมูลสินค้าที่เปิดให้บอทค้นหา</p></div>
         <button className="btn btn-dark" type="button" disabled={!products} onClick={() => { setSaved(false); setError(''); setDraft({ ...DEFAULT_PRODUCT }); }}>เพิ่มสินค้า</button>
       </header>
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {error && !draft && <p className="form-error" role="alert">{error}</p>}
       {saved && <p className="alert alert-ok" role="status">บันทึกสินค้าแล้ว</p>}
-      {draft && (
-        <form className="card settings-card" onSubmit={save} aria-label={draft.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}>
-          <h2>{draft.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}</h2>
-          <label className="input-group">ชื่อสินค้า<input required maxLength={120} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
-          <label className="input-group">หมวดหมู่<input required list="product-categories" maxLength={80} value={draft.category} onChange={(e) => setDraft({ ...draft, category: e.target.value })} /></label>
-          <datalist id="product-categories">{categories.map((name) => <option key={name} value={name} />)}</datalist>
-          <label className="input-group">รายละเอียด<textarea rows={4} maxLength={2000} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
-          <label><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} /> เปิดให้บอทค้นหา</label>
-          <div className="actions"><button type="button" className="btn btn-outline" disabled={busy} onClick={() => { setDraft(null); setError(''); }}>ยกเลิก</button><button className="btn btn-dark" disabled={busy} type="submit">บันทึกสินค้า</button></div>
-        </form>
-      )}
       {products ? (
         <section className="card">
           <div className="card-head">
@@ -112,7 +106,7 @@ export default function ProductsPage() {
                   <tr key={item.id}>
                     <td><strong>{item.name}</strong>{item.description && <p className="muted small product-description">{item.description}</p>}</td>
                     <td>{item.category}</td>
-                    <td><span className="chip">{item.enabled ? 'เปิด' : 'ปิด'}</span></td>
+                    <td><span className={'chip product-state' + (item.enabled ? ' on' : '')}>{item.enabled ? 'ค้นเจอ' : 'ซ่อนอยู่'}</span></td>
                     <td>{enquiryCount(item.name)}</td>
                     <td><button type="button" className="link-btn" aria-label={`แก้ไข ${item.name}`} onClick={() => { setSaved(false); setError(''); setDraft(item); }}>แก้ไข</button></td>
                   </tr>
@@ -123,6 +117,30 @@ export default function ProductsPage() {
           {visible.length > 0 && <p className="catalog-note muted small">นับจากชนิดหินที่ลูกค้าแจ้งในสาย เทียบกับชื่อสินค้า</p>}
         </section>
       ) : !error && <p className="muted" role="status">กำลังโหลดสินค้า…</p>}
+      {draft && (
+        <div className="modal-backdrop" onClick={() => !busy && close()}>
+          <form className="modal card product-modal" role="dialog" aria-modal="true" aria-labelledby="product-form-title"
+            onSubmit={save} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape' && !busy) close(); }}>
+            <div className="product-modal-head">
+              <h2 id="product-form-title">{draft.id ? 'แก้ไขสินค้า' : 'เพิ่มสินค้า'}</h2>
+              <button type="button" className="icon-btn" aria-label="ปิด" disabled={busy} onClick={close}><XIcon /></button>
+            </div>
+            <label className="input-group">ชื่อสินค้า<input required autoFocus maxLength={120} value={draft.name} placeholder="เช่น แกรนิตดำ Absolute Black" onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
+            <label className="input-group">หมวดหมู่<input required list="product-categories" maxLength={80} value={draft.category} placeholder="เช่น หินแกรนิต" onChange={(e) => setDraft({ ...draft, category: e.target.value })} /></label>
+            <datalist id="product-categories">{categories.map((name) => <option key={name} value={name} />)}</datalist>
+            <label className="input-group">รายละเอียดที่บอทใช้ตอบลูกค้า<textarea rows={4} maxLength={2000} value={draft.description} placeholder="สี ผิว ขนาดแผ่น งานที่เหมาะ (ไม่ต้องใส่ราคา บอทจะไม่บอกราคา)" onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
+            <label className="switch-row">
+              <span>ให้น้องหินอ่อนค้นเจอสินค้านี้<small className="muted product-switch-note">{draft.enabled ? 'ลูกค้าถามแล้วบอทแนะนำได้' : 'ซ่อนจากบอท เช่น ของหมดชั่วคราว'}</small></span>
+              <span className="switch"><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} /><span /></span>
+            </label>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" disabled={busy} onClick={close}>ยกเลิก</button>
+              <button className="btn btn-dark" disabled={busy} type="submit">{busy ? 'กำลังบันทึก…' : 'บันทึกสินค้า'}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   );
 }

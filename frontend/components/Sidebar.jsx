@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { GridIcon, KanbanIcon, LogoutIcon, SettingsIcon, UsersIcon } from './Icons.jsx';
+import { GemIcon, GridIcon, KanbanIcon, LogoutIcon, MicIcon, SettingsIcon, UsersIcon } from './Icons.jsx';
 import { Brand, BrandMark, Veins } from './Brand.jsx';
 import { isDemoMode } from '@/lib/supabase.js';
 import { displayName, useAuth } from '@/lib/auth.jsx';
@@ -15,8 +15,8 @@ export const APP_LINKS = [
   { href: '/dashboard', label: 'Dashboard', icon: GridIcon },
   { href: '/pipeline', label: 'สถานะงาน', icon: KanbanIcon },
   { href: '/customers', label: 'รายชื่อลูกค้า', icon: UsersIcon },
-  { href: '/products', label: 'สินค้า', icon: GridIcon },
-  { href: '/ai-agent', label: 'AI Agent', icon: SettingsIcon },
+  { href: '/products', label: 'สินค้า', icon: GemIcon },
+  { href: '/ai-agent', label: 'AI Agent', icon: MicIcon },
   { href: '/settings', label: 'ตั้งค่า', icon: SettingsIcon },
 ];
 

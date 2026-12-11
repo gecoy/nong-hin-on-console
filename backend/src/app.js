@@ -143,14 +143,18 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
       repo.getSetting('line_group_id'),
       repo.getSetting('summary_prefs'),
     ]);
-    const quota = line.configured ? await line.getQuota(groupId) : null;
     const canChat = isLineChatAdmin(req.user);
+    // ถาม LINE พร้อมกัน (โควตา + ชื่อกลุ่มแชท) หน้าเว็บจะได้ไม่ต้องรอทีละอย่าง
+    const [quota, chatGroup] = await Promise.all([
+      line.configured ? line.getQuota(groupId) : null,
+      canChat ? getLineChatGroup(repo, line) : undefined,
+    ]);
     res.json({
       tokenSet: line.configured,
       groupConnected: Boolean(groupId),
       quota,
       summaryPrefs: { lang: prefs?.lang || 'both', includePhone: prefs?.includePhone !== false },
-      ...(canChat ? { chatGroup: await getLineChatGroup(repo, line) } : {}),
+      ...(canChat ? { chatGroup } : {}),
     });
   });
 

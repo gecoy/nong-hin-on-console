@@ -2,16 +2,14 @@
 
 import { useEffect, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
-import { ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
+import { ChatIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
-import {
-  DAY_LABELS, DEFAULT_LOW_MINUTES, LINE_TEXT_LIMIT, MONTHLY_MINUTES,
-} from '@/lib/format.js';
-import { saveWorkspacePrefs, useWorkspacePrefs } from '@/lib/workspace.js';
+import BusinessHoursCard from '@/components/BusinessHoursCard.jsx';
+import { LINE_TEXT_LIMIT } from '@/lib/format.js';
 import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
-const WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const STATUS_CACHE = 'nong-hinon-line-status';
 const DEFAULT_PREFS = { lang: 'both', includePhone: true };
 const SAMPLE_PHONE = '081-111-4521';
 const SAMPLE = {
@@ -31,57 +29,31 @@ function demoPrefs() {
   }
 }
 
+// สถานะ LINE ล่าสุดของแท็บนี้ แสดงทันทีระหว่างรอผลใหม่จาก LINE
+function readCachedStatus() {
+  try {
+    return JSON.parse(sessionStorage.getItem(STATUS_CACHE)) || null;
+  } catch {
+    return null;
+  }
+}
+
+function StatusValue({ loading, children, tone }) {
+  if (loading) return <span className="status-skeleton" aria-label="กำลังตรวจสอบ" />;
+  return <strong className={tone ? `status-${tone}` : undefined}>{children}</strong>;
+}
+
 export default function SettingsPage() {
   const demo = !supabase;
   const [form, setForm] = useState(DEFAULT_PREFS);
   const [saved, setSaved] = useState(DEFAULT_PREFS);
   const [lineStatus, setLineStatus] = useState(null);
+  const [fresh, setFresh] = useState(false);
   const [statusError, setStatusError] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState(null);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
-  const [schedule, setSchedule] = useState(null);
-  const [lowMinutes, setLowMinutes] = useState(String(DEFAULT_LOW_MINUTES));
-  const [hoursDirty, setHoursDirty] = useState(false);
-  const [savingHours, setSavingHours] = useState(false);
-  const workspace = useWorkspacePrefs();
-
-  useEffect(() => {
-    if (!workspace || hoursDirty) return;
-    setSchedule(workspace.schedule);
-    setLowMinutes(String(workspace.lowMinutes));
-  }, [workspace, hoursDirty]);
-
-  function setDay(key, patch) {
-    setSchedule((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
-    setHoursDirty(true);
-  }
-
-  async function saveHours(event) {
-    event.preventDefault();
-    const bad = WEEK.find((key) => schedule[key].on && schedule[key].open >= schedule[key].close);
-    if (bad) {
-      setNotice({ ok: false, text: `วัน${DAY_LABELS[bad]}: เวลาปิดต้องหลังเวลาเปิด` });
-      return;
-    }
-    const minutes = Number(lowMinutes);
-    if (!Number.isInteger(minutes) || minutes < 0 || minutes > MONTHLY_MINUTES) {
-      setNotice({ ok: false, text: `ตั้งการแจ้งเตือนได้ 0 ถึง ${MONTHLY_MINUTES} นาที` });
-      return;
-    }
-    setNotice(null);
-    setSavingHours(true);
-    try {
-      await saveWorkspacePrefs({ schedule, lowMinutes: minutes });
-      setHoursDirty(false);
-      setNotice({ ok: true, text: 'บันทึกเวลาทำการและการแจ้งเตือนนาทีแล้ว' });
-    } catch (error) {
-      setNotice({ ok: false, text: error.message || 'บันทึกเวลาทำการไม่สำเร็จ' });
-    } finally {
-      setSavingHours(false);
-    }
-  }
 
   useEffect(() => {
     if (demo) {
@@ -92,10 +64,20 @@ export default function SettingsPage() {
     }
     if (!BACKEND_URL) return;
 
+    const cached = readCachedStatus();
+    if (cached) {
+      setLineStatus(cached);
+      if (cached.summaryPrefs) {
+        setSaved(cached.summaryPrefs);
+        setForm(cached.summaryPrefs);
+      }
+    }
     const controller = new AbortController();
     staffRequest('/api/line/status', { signal: controller.signal }).then((status) => {
       if (controller.signal.aborted) return;
       setLineStatus(status);
+      setFresh(true);
+      try { sessionStorage.setItem(STATUS_CACHE, JSON.stringify(status)); } catch { /* ไม่มี storage ก็ใช้ต่อได้ */ }
       if (status.summaryPrefs) {
         setSaved(status.summaryPrefs);
         setForm(status.summaryPrefs);
@@ -108,8 +90,11 @@ export default function SettingsPage() {
 
   const dirty = form.lang !== saved.lang || form.includePhone !== saved.includePhone;
   const checking = Boolean(BACKEND_URL && !demo && !lineStatus && !statusError);
+  const updating = Boolean(BACKEND_URL && !demo && !fresh && !statusError);
   const lineReady = Boolean(lineStatus?.tokenSet && lineStatus?.groupConnected);
   const quota = lineStatus?.quota;
+  const quotaKnown = quota?.ok && typeof quota.used === 'number';
+  const quotaPercent = quotaKnown && quota.limit ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
   const preview = (form.lang === 'both' ? [SAMPLE.th, SAMPLE.en] : [SAMPLE[form.lang]])
     .map((text) => form.includePhone ? text : text.replace(` · ${SAMPLE_PHONE}`, ''));
 
@@ -119,11 +104,7 @@ export default function SettingsPage() {
     try {
       if (demo) {
         const previous = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          ...previous,
-          summaryLang: form.lang,
-          includePhone: form.includePhone,
-        }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...previous, summaryLang: form.lang, includePhone: form.includePhone }));
         setSaved(form);
         setNotice({ ok: true, text: 'บันทึกการตั้งค่าเดโมในเครื่องแล้ว' });
       } else {
@@ -152,18 +133,18 @@ export default function SettingsPage() {
     }
   }
 
-  const connectionLabel = checking ? 'กำลังตรวจสอบ…'
-    : demo ? 'โหมดเดโม'
-      : lineStatus ? (lineStatus.tokenSet ? 'ตั้งค่าแล้ว' : 'รอทีมตั้งค่า') : 'ตรวจสอบไม่ได้';
-  const groupLabel = checking ? 'กำลังตรวจสอบ…'
-    : lineStatus ? (lineStatus.groupConnected ? 'เชื่อมแล้ว' : 'รอทีมเชื่อมกลุ่ม') : 'ยังไม่มีสถานะ';
+  const connection = demo ? ['โหมดเดโม', null]
+    : lineStatus ? (lineStatus.tokenSet ? ['ตั้งค่าแล้ว', 'ok'] : ['รอทีมตั้งค่า', 'wait']) : ['ตรวจสอบไม่ได้', 'wait'];
+  const group = demo ? ['ตัวอย่าง', null]
+    : lineStatus ? (lineStatus.groupConnected ? ['เชื่อมแล้ว', 'ok'] : ['รอทีมเชื่อมกลุ่ม', 'wait']) : ['ยังไม่มีสถานะ', 'wait'];
+  const showChat = lineStatus && 'chatGroup' in lineStatus;
 
   return (
     <main className="main">
       <header className="page-header">
         <div className="page-title">
           <h1>ตั้งค่า</h1>
-          <p className="muted">จัดการการส่งสรุปสายเข้ากลุ่ม LINE ฝ่ายขาย</p>
+          <p className="muted">เวลาทำการ การแจ้งเตือน และการส่งสรุปเข้า LINE ฝ่ายขาย</p>
         </div>
       </header>
 
@@ -174,94 +155,56 @@ export default function SettingsPage() {
         </div>
       )}
 
+      <BusinessHoursCard onNotice={setNotice} />
+
       <div className="settings-grid">
-        <div className="settings-stack">
-          <section className="card settings-card" aria-labelledby="line-title">
-            <div className="settings-head">
-              <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
-              <div>
-                <h2 id="line-title">LINE Official Account</h2>
-                <p>ส่งสรุปหลังวางสายเข้ากลุ่มฝ่ายขาย</p>
-              </div>
+        <section className="card settings-card" aria-labelledby="line-title" aria-busy={updating}>
+          <div className="settings-head">
+            <span className="settings-icon line"><ChatIcon width={22} height={22} /></span>
+            <div>
+              <h2 id="line-title">LINE Official Account</h2>
+              <p>ส่งสรุปหลังวางสายเข้ากลุ่มฝ่ายขาย</p>
             </div>
+            {updating && lineStatus && <span className="status-refresh" role="status">กำลังอัปเดต…</span>}
+          </div>
 
-            <div className="status-row"><span>การตั้งค่า LINE OA</span><strong>{connectionLabel}</strong></div>
-            <div className="status-row"><span>กลุ่ม LINE ฝ่ายขาย</span><strong>{groupLabel}</strong></div>
-            {quota?.ok && typeof quota.used === 'number' && (
-              <div className="status-row">
-                <span>ข้อความที่ใช้เดือนนี้</span>
-                <strong>{quota.used.toLocaleString('th-TH')}{quota.limit == null ? '' : ` / ${quota.limit.toLocaleString('th-TH')}`}</strong>
-              </div>
-            )}
-            {quota?.ok === false && <p className="hint">ยังตรวจสอบโควตาจาก LINE ไม่ได้</p>}
+          <dl className="status-list">
+            <div className="status-row"><dt>การตั้งค่า LINE OA</dt><dd><StatusValue loading={checking} tone={connection[1]}>{connection[0]}</StatusValue></dd></div>
+            <div className="status-row"><dt>กลุ่ม LINE ฝ่ายขาย</dt><dd><StatusValue loading={checking} tone={group[1]}>{group[0]}</StatusValue></dd></div>
+            <div className="status-row status-quota">
+              <dt>ข้อความ LINE ที่ใช้เดือนนี้</dt>
+              <dd>
+                <StatusValue loading={checking}>
+                  {demo ? 'ดูได้เมื่อเชื่อม LINE จริง'
+                    : quotaKnown ? `${quota.used.toLocaleString('th-TH')}${quota.limit == null ? '' : ` / ${quota.limit.toLocaleString('th-TH')}`}`
+                      : quota?.ok === false ? 'ตรวจสอบไม่ได้' : '–'}
+                </StatusValue>
+              </dd>
+              <span className="quota-meter" aria-hidden="true"><span style={{ width: `${quotaPercent}%` }} /></span>
+            </div>
+          </dl>
 
-            <button type="button" className="btn btn-outline" onClick={testPush} disabled={!lineReady || sending}>
-              <SendIcon />{sending ? 'กำลังส่ง…' : 'ส่งข้อความทดสอบเข้ากลุ่ม LINE'}
-            </button>
+          <button type="button" className="btn btn-outline" onClick={testPush} disabled={!lineReady || sending}>
+            <SendIcon />{sending ? 'กำลังส่ง…' : 'ส่งข้อความทดสอบเข้ากลุ่ม LINE'}
+          </button>
 
-            {statusError && (
-              <div className="settings-retry" role="status">
-                <span className="hint">{statusError}</span>
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => {
-                  setStatusError('');
-                  setRefresh((value) => value + 1);
-                }}>
-                  ตรวจสอบอีกครั้ง
-                </button>
-              </div>
-            )}
-            {!checking && !statusError && !lineReady && <p className="hint">ทีมงานจะช่วยเชื่อม LINE OA และทดสอบกับกลุ่มที่คุณเลือกก่อนเริ่มใช้งาน</p>}
-          </section>
-
-          {lineStatus && 'chatGroup' in lineStatus && (
-            <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
+          {statusError ? (
+            <div className="settings-retry" role="status">
+              <span className="hint">{statusError}</span>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => {
+                setStatusError('');
+                setRefresh((value) => value + 1);
+              }}>
+                ตรวจสอบอีกครั้ง
+              </button>
+            </div>
+          ) : (
+            <p className="hint">
+              {lineReady || demo ? 'โควตาข้อความเป็นของบัญชี LINE OA และนับตามจำนวนคนในกลุ่ม แยกจากนาทีของน้องหินอ่อน'
+                : 'ทีมงานจะช่วยเชื่อม LINE OA และทดสอบกับกลุ่มที่คุณเลือกก่อนเริ่มใช้งาน'}
+            </p>
           )}
-
-          <form className="card settings-card" aria-labelledby="hours-title" onSubmit={saveHours}>
-            <div className="settings-head">
-              <span className="settings-icon"><ClockIcon width={22} height={22} /></span>
-              <div>
-                <h2 id="hours-title">เวลาทำการและการแจ้งเตือน</h2>
-                <p>ใช้แยกสายในเวลาและนอกเวลาทำการบน Dashboard</p>
-              </div>
-            </div>
-            {schedule && (
-              <div className="hours-table" role="group" aria-label="เวลาทำการรายสัปดาห์" style={{ display: 'grid', gap: 8 }}>
-                {WEEK.map((key) => (
-                  <div key={key} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px,1fr) auto auto', gap: 10, alignItems: 'center' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}>
-                      <input type="checkbox" checked={schedule[key].on} onChange={(e) => setDay(key, { on: e.target.checked })} />
-                      {DAY_LABELS[key]}
-                    </label>
-                    {schedule[key].on ? (
-                      <>
-                        <input type="time" aria-label={`เวลาเปิดวัน${DAY_LABELS[key]}`} value={schedule[key].open} onChange={(e) => setDay(key, { open: e.target.value })} />
-                        <input type="time" aria-label={`เวลาปิดวัน${DAY_LABELS[key]}`} value={schedule[key].close} onChange={(e) => setDay(key, { close: e.target.value })} />
-                      </>
-                    ) : <span className="muted small" style={{ gridColumn: 'span 2' }}>ปิดทำการ</span>}
-                  </div>
-                ))}
-              </div>
-            )}
-            <label className="input-group">
-              แจ้งเตือนเมื่อนาทีเหลือไม่เกิน (นาที)
-              <input type="number" inputMode="numeric" min={0} max={MONTHLY_MINUTES} step={1} value={lowMinutes} onChange={(e) => { setLowMinutes(e.target.value); setHoursDirty(true); }} />
-              <span className="hint">แพ็กเกจ {MONTHLY_MINUTES} นาทีต่อเดือน · ใส่ 0 เพื่อปิดการแจ้งเตือน</span>
-            </label>
-            <div className="actions">
-              <button type="submit" className="btn btn-gold" disabled={!hoursDirty || savingHours}>{savingHours ? 'กำลังบันทึก…' : 'บันทึกเวลาทำการ'}</button>
-            </div>
-          </form>
-          <section className="card settings-card settings-forwarding" aria-labelledby="forwarding-title">
-            <div className="settings-head">
-              <span className="settings-icon"><PhoneIcon width={22} height={22} /></span>
-              <div>
-                <h2 id="forwarding-title">โอนสายจากเบอร์มือถือเดิม</h2>
-                <p>ทีมงานจะช่วยยืนยันเบอร์ปลายทาง ตั้งค่าโอนสาย และโทรทดสอบร่วมกับคุณ</p>
-              </div>
-            </div>
-          </section>
-        </div>
+        </section>
 
         <section className="card settings-card" aria-labelledby="summary-title">
           <div className="settings-head">
@@ -303,6 +246,18 @@ export default function SettingsPage() {
           </div>
         </section>
       </div>
+
+      {showChat && (
+        <LineGroupChat key={lineStatus.chatGroup?.id} group={lineStatus.chatGroup} request={staffRequest} />
+      )}
+
+      <section className="card settings-note" aria-labelledby="forwarding-title">
+        <span className="settings-icon"><PhoneIcon width={20} height={20} /></span>
+        <div>
+          <h2 id="forwarding-title">โอนสายจากเบอร์มือถือเดิม</h2>
+          <p>ทีมงานจะช่วยยืนยันเบอร์ปลายทาง ตั้งค่าโอนสาย และโทรทดสอบร่วมกับคุณ</p>
+        </div>
+      </section>
     </main>
   );
 }
