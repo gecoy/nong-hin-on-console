@@ -762,3 +762,337 @@ test('Botnoi webhook ใช้สรุปจากช่อง Analysis call_su
     assert.match(line.sent[0].text, /คุณทีมสนใจหินแกรนิตดำ/);
   } finally { server.close(); }
 });
+
+// ---------- Work Package 1: LINE Native Customer Chat (1:1) Foundation ----------
+
+test('WP1 repo: สร้าง/อัปเดต Customer Identity ไม่ทับค่าเดิมด้วย null, ป้องกัน Conversation ซ้ำ และตรวจ composite FK', async () => {
+  const repo = createMemoryRepo();
+  const chA = await repo.ensureLineChannel({
+    project_id: 'proj-a',
+    channel_key: 'oa-main',
+    destination_user_id: 'UdestA',
+    display_name: 'Plasom OA A',
+  });
+  const chASame = await repo.ensureLineChannel({
+    project_id: 'proj-a',
+    channel_key: 'oa-main',
+    display_name: 'Ignored Duplicate',
+  });
+  assert.equal(chASame.id, chA.id);
+  assert.equal((await repo.findLineChannelByDestination('UdestA')).id, chA.id);
+  await assert.rejects(
+    () => repo.ensureLineChannel({ project_id: 'proj-b', channel_key: 'oa-b', destination_user_id: 'UdestA', display_name: 'Dup Dest' }),
+    (err) => err.code === '23505',
+  );
+
+  const id1 = await repo.ensureLineCustomerIdentity({
+    project_id: 'proj-a',
+    channel_id: chA.id,
+    line_user_id: 'Ucust1',
+    display_name: 'คุณสมชาย',
+    picture_url: null,
+  });
+  const id2 = await repo.ensureLineCustomerIdentity({
+    project_id: 'proj-a',
+    channel_id: chA.id,
+    line_user_id: 'Ucust1',
+    display_name: null,
+    picture_url: 'https://example.com/avatar.jpg',
+  });
+  assert.equal(id2.id, id1.id);
+  assert.equal(id2.display_name, 'คุณสมชาย');
+  assert.equal(id2.picture_url, 'https://example.com/avatar.jpg');
+
+  // ข้าม project กับ channel ต้องถูกปฏิเสธตาม composite FK
+  await assert.rejects(
+    () => repo.ensureLineCustomerIdentity({ project_id: 'proj-b', channel_id: chA.id, line_user_id: 'Ucust1' }),
+    (err) => err.code === '23503',
+  );
+
+  // สร้าง Conversation พร้อมกันต้องไม่ซ้ำ
+  const [conv1, conv2] = await Promise.all([
+    repo.ensureLineConversation({ project_id: 'proj-a', channel_id: chA.id, customer_identity_id: id1.id, line_user_id: 'Ucust1' }),
+    repo.ensureLineConversation({ project_id: 'proj-a', channel_id: chA.id, customer_identity_id: id1.id, line_user_id: 'Ucust1' }),
+  ]);
+  assert.equal(conv1.id, conv2.id);
+  assert.equal(conv1.conversation_type, 'customer_1to1');
+});
+
+test('WP1 repo: Idempotency keys, Out-of-order timestamp protection และ Outbound delivery lifecycle', async () => {
+  const repo = createMemoryRepo();
+  const ch = await repo.ensureLineChannel({ project_id: 'proj-a', channel_key: 'oa-a', display_name: 'OA A' });
+  const customer = await repo.ensureLineCustomerIdentity({ project_id: 'proj-a', channel_id: ch.id, line_user_id: 'U1', display_name: 'ลูกค้า 1' });
+  const conv = await repo.ensureLineConversation({ project_id: 'proj-a', channel_id: ch.id, customer_identity_id: customer.id, line_user_id: 'U1' });
+
+  // ข้อความใหม่กว่า (T2) เข้ามาก่อน
+  const rNew = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'inbound',
+    message_type: 'text',
+    text_content: 'ข้อความล่าสุด T2',
+    line_message_id: 'msg-2',
+    line_webhook_event_id: 'evt-2',
+    occurred_at: '2026-12-11T10:05:00.000Z',
+  });
+  assert.equal(rNew.duplicate, false);
+  assert.equal(rNew.conversation.last_message_preview, 'ข้อความล่าสุด T2');
+  assert.equal(rNew.conversation.unread_count, 1);
+
+  // ส่งซ้ำด้วย line_message_id หรือ line_webhook_event_id ต้องได้ duplicate=true และไม่บวก unread ซ้ำ
+  const dupByMsg = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'inbound',
+    message_type: 'text',
+    text_content: 'ข้อความล่าสุด T2',
+    line_message_id: 'msg-2',
+    occurred_at: '2026-12-11T10:05:00.000Z',
+  });
+  assert.equal(dupByMsg.duplicate, true);
+  assert.equal(dupByMsg.message.id, rNew.message.id);
+  assert.equal(dupByMsg.conversation.unread_count, 1);
+
+  const dupByEvt = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'inbound',
+    message_type: 'text',
+    text_content: 'ข้อความล่าสุด T2',
+    line_webhook_event_id: 'evt-2',
+    occurred_at: '2026-12-11T10:05:00.000Z',
+  });
+  assert.equal(dupByEvt.duplicate, true);
+
+  // ข้อความเก่ากว่า (T1) มาถึงช้ากว่า ต้องบันทึกได้แต่ห้ามย้อน last_message_* กลับไปเป็น T1
+  const rOld = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'inbound',
+    message_type: 'text',
+    text_content: 'ข้อความเก่า T1',
+    line_message_id: 'msg-1',
+    occurred_at: '2026-12-11T10:00:00.000Z',
+  });
+  assert.equal(rOld.duplicate, false);
+  assert.equal(rOld.conversation.last_message_preview, 'ข้อความล่าสุด T2');
+  assert.equal(rOld.conversation.last_message_at, '2026-12-11T10:05:00.000Z');
+  assert.equal(rOld.conversation.last_message_id, rNew.message.id);
+  assert.equal(rOld.conversation.unread_count, 2);
+
+  // Outbound พร้อม client_request_id + อัปเดตสถานะ pending -> sent
+  const reqId = crypto.randomUUID();
+  const rOut = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'outbound',
+    message_type: 'text',
+    text_content: 'แอดมินตอบกลับครับ',
+    client_request_id: reqId,
+    occurred_at: '2026-12-11T10:06:00.000Z',
+  });
+  assert.equal(rOut.duplicate, false);
+  assert.equal(rOut.message.delivery_status, 'pending');
+  assert.equal(rOut.conversation.last_message_preview, 'แอดมินตอบกลับครับ');
+
+  const dupOut = await repo.recordLineCustomerMessage({
+    project_id: 'proj-a',
+    channel_id: ch.id,
+    conversation_id: conv.id,
+    direction: 'outbound',
+    message_type: 'text',
+    text_content: 'แอดมินตอบกลับครับ',
+    client_request_id: reqId,
+    occurred_at: '2026-12-11T10:06:00.000Z',
+  });
+  assert.equal(dupOut.duplicate, true);
+  assert.equal(dupOut.message.id, rOut.message.id);
+
+  assert.equal((await repo.findLineCustomerMessageByKey({ projectId: 'proj-a', channelId: ch.id, clientRequestId: reqId })).id, rOut.message.id);
+  assert.equal(await repo.updateLineCustomerMessageDelivery({ projectId: 'proj-b', messageId: rOut.message.id, deliveryStatus: 'sent' }), null);
+
+  const sent = await repo.updateLineCustomerMessageDelivery({
+    projectId: 'proj-a',
+    messageId: rOut.message.id,
+    deliveryStatus: 'sent',
+    lineMessageId: 'line-out-1',
+    sentAt: '2026-12-11T10:06:01.000Z',
+  });
+  assert.equal(sent.delivery_status, 'sent');
+  assert.equal(sent.line_message_id, 'line-out-1');
+});
+
+test('WP1 API: Multi-tenant Isolation (2 Projects / 2 Channels), Auth 401/403/404 และไม่อ่านสิทธิ์จาก user_metadata', async () => {
+  const userA = '11111111-1111-4111-8111-111111111111';
+  const userB = '22222222-2222-4222-8222-222222222222';
+  const userNoAccess = '33333333-3333-4333-8333-333333333333';
+
+  const repo = createMemoryRepo({
+    projectMembers: [{ project_id: 'proj-a', user_id: userA, role: 'staff' }],
+  });
+  repo.getUserFromToken = async (token) => {
+    if (token === 'token-a') return { id: userA, email: 'a@local' };
+    if (token === 'token-b') return { id: userB, email: 'b@local', app_metadata: { project_ids: ['proj-b'] } };
+    if (token === 'token-spoof') {
+      return { id: userNoAccess, email: 'spoof@local', user_metadata: { project_id: 'proj-a', project_ids: ['proj-a', 'proj-b'] } };
+    }
+    return null;
+  };
+
+  const chA = await repo.ensureLineChannel({ project_id: 'proj-a', channel_key: 'oa-a', display_name: 'OA Project A' });
+  const chB = await repo.ensureLineChannel({ project_id: 'proj-b', channel_key: 'oa-b', display_name: 'OA Project B' });
+  const custA = await repo.ensureLineCustomerIdentity({ project_id: 'proj-a', channel_id: chA.id, line_user_id: 'U-shared', display_name: 'ลูกค้า A' });
+  const custB = await repo.ensureLineCustomerIdentity({ project_id: 'proj-b', channel_id: chB.id, line_user_id: 'U-shared', display_name: 'ลูกค้า B' });
+  const convA = await repo.ensureLineConversation({ project_id: 'proj-a', channel_id: chA.id, customer_identity_id: custA.id, line_user_id: 'U-shared' });
+  const convB = await repo.ensureLineConversation({ project_id: 'proj-b', channel_id: chB.id, customer_identity_id: custB.id, line_user_id: 'U-shared' });
+
+  await repo.recordLineCustomerMessage({
+    project_id: 'proj-a', channel_id: chA.id, conversation_id: convA.id,
+    direction: 'inbound', message_type: 'text', text_content: 'ความลับ Project A', line_message_id: 'mA1', occurred_at: '2026-12-11T08:00:00.000Z',
+  });
+  await repo.recordLineCustomerMessage({
+    project_id: 'proj-b', channel_id: chB.id, conversation_id: convB.id,
+    direction: 'inbound', message_type: 'text', text_content: 'ความลับ Project B', line_message_id: 'mB1', occurred_at: '2026-12-11T08:01:00.000Z',
+  });
+
+  const config = { ...loadConfig({}), lineChannelSecret: SECRET, voicebotApiKey: 'vb-key' };
+  const app = createApp({ config, repo, line: fakeLine() });
+  const server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = (path, token) => fetch(base + path, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  try {
+    // 401 เมื่อไม่มี token หรือ token ไม่ถูกต้อง
+    assert.equal((await call('/api/line/customer-chat/conversations', null)).status, 401);
+    assert.equal((await call('/api/line/customer-chat/conversations', 'invalid-token')).status, 401);
+
+    // 403 แม้ user_metadata จะพยายามปลอม project_id/project_ids
+    assert.equal((await call('/api/line/customer-chat/channels', 'token-spoof')).status, 403);
+    assert.equal((await call('/api/line/customer-chat/conversations?projectId=proj-a', 'token-spoof')).status, 403);
+
+    // User A เห็นเฉพาะข้อมูลของ proj-a
+    const chResA = await call('/api/line/customer-chat/channels', 'token-a');
+    assert.equal(chResA.status, 200);
+    const chBodyA = await chResA.json();
+    assert.deepEqual(chBodyA.projectIds, ['proj-a']);
+    assert.deepEqual(chBodyA.items.map((c) => c.id), [chA.id]);
+
+    const convListA = await (await call('/api/line/customer-chat/conversations', 'token-a')).json();
+    assert.deepEqual(convListA.items.map((c) => c.id), [convA.id]);
+    assert.equal(convListA.items[0].customer.displayName, 'ลูกค้า A');
+
+    // User A พยายามข้ามไปอ่าน proj-b ต้องถูกปฏิเสธ (403 สำหรับ projectId/channelId, 404 สำหรับ conversationId)
+    assert.equal((await call('/api/line/customer-chat/conversations?projectId=proj-b', 'token-a')).status, 403);
+    assert.equal((await call(`/api/line/customer-chat/conversations?channelId=${chB.id}`, 'token-a')).status, 403);
+    assert.equal((await call(`/api/line/customer-chat/conversations/${convB.id}`, 'token-a')).status, 404);
+    assert.equal((await call(`/api/line/customer-chat/conversations/${convB.id}/messages`, 'token-a')).status, 404);
+
+    // User B (ได้สิทธิ์จาก app_metadata.project_ids) เห็นเฉพาะ proj-b และอ่านข้อความของ proj-a ไม่ได้
+    const convListB = await (await call('/api/line/customer-chat/conversations', 'token-b')).json();
+    assert.deepEqual(convListB.items.map((c) => c.id), [convB.id]);
+    const msgsB = await (await call(`/api/line/customer-chat/conversations/${convB.id}/messages`, 'token-b')).json();
+    assert.deepEqual(msgsB.items.map((m) => m.text), ['ความลับ Project B']);
+    assert.equal((await call(`/api/line/customer-chat/conversations/${convA.id}`, 'token-b')).status, 404);
+  } finally {
+    server.close();
+  }
+});
+
+test('WP1 API: Pagination และ Stable Ordering ทั้ง Conversation List และ Message History (before/after)', async () => {
+  const { server, req, repo } = await startApp();
+  try {
+    const ch1 = await repo.ensureLineChannel({ project_id: 'default', channel_key: 'oa-1', display_name: 'OA 1' });
+    const ch2 = await repo.ensureLineChannel({ project_id: 'default', channel_key: 'oa-2', display_name: 'OA 2' });
+
+    const mkConv = async (ch, userId, name, status = 'open') => {
+      const cust = await repo.ensureLineCustomerIdentity({ project_id: 'default', channel_id: ch.id, line_user_id: userId, display_name: name });
+      return repo.ensureLineConversation({ project_id: 'default', channel_id: ch.id, customer_identity_id: cust.id, line_user_id: userId, status });
+    };
+
+    const c1 = await mkConv(ch1, 'U1', 'ลูกค้า 1', 'open');
+    const c2 = await mkConv(ch1, 'U2', 'ลูกค้า 2', 'resolved');
+    const c3 = await mkConv(ch2, 'U3', 'ลูกค้า 3', 'open'); // ไม่มีข้อความ (last_message_at = null -> NULLS LAST)
+
+    await repo.recordLineCustomerMessage({
+      project_id: 'default', channel_id: ch1.id, conversation_id: c1.id,
+      direction: 'inbound', message_type: 'text', text_content: 'c1-m1', occurred_at: '2026-12-11T09:00:00.000Z',
+    });
+    await repo.recordLineCustomerMessage({
+      project_id: 'default', channel_id: ch1.id, conversation_id: c2.id,
+      direction: 'inbound', message_type: 'text', text_content: 'c2-m1', occurred_at: '2026-12-11T09:10:00.000Z',
+    });
+
+    // Conversation Pagination: เรียง c2 (09:10) -> c1 (09:00) -> c3 (null)
+    const p1 = await (await req('GET', '/api/line/customer-chat/conversations?limit=2')).json();
+    assert.deepEqual(p1.items.map((x) => x.id), [c2.id, c1.id]);
+    assert.equal(p1.pageInfo.hasMore, true);
+    assert.ok(p1.pageInfo.nextCursor);
+
+    const p2 = await (await req('GET', `/api/line/customer-chat/conversations?limit=2&cursor=${encodeURIComponent(p1.pageInfo.nextCursor)}`)).json();
+    assert.deepEqual(p2.items.map((x) => x.id), [c3.id]);
+    assert.equal(p2.pageInfo.hasMore, false);
+    assert.equal(p2.pageInfo.nextCursor, null);
+
+    // Filter ตาม channelId และ status
+    const onlyOpenCh1 = await (await req('GET', `/api/line/customer-chat/conversations?channelId=${ch1.id}&status=open`)).json();
+    assert.deepEqual(onlyOpenCh1.items.map((x) => x.id), [c1.id]);
+
+    // เติมข้อความเพิ่มใน c1 (รวม 5 ข้อความ มี 2 ข้อความ timestamp เท่ากันเพื่อตรวจ tie-breaker)
+    await repo.recordLineCustomerMessage({
+      id: '00000000-0000-4000-8000-000000000002',
+      project_id: 'default', channel_id: ch1.id, conversation_id: c1.id,
+      direction: 'outbound', message_type: 'text', text_content: 'c1-m2-tie-a', occurred_at: '2026-12-11T09:01:00.000Z',
+    });
+    await repo.recordLineCustomerMessage({
+      id: '00000000-0000-4000-8000-000000000003',
+      project_id: 'default', channel_id: ch1.id, conversation_id: c1.id,
+      direction: 'inbound', message_type: 'text', text_content: 'c1-m3-tie-b', occurred_at: '2026-12-11T09:01:00.000Z',
+    });
+    await repo.recordLineCustomerMessage({
+      project_id: 'default', channel_id: ch1.id, conversation_id: c1.id,
+      direction: 'outbound', message_type: 'text', text_content: 'c1-m4', occurred_at: '2026-12-11T09:02:00.000Z',
+    });
+    await repo.recordLineCustomerMessage({
+      project_id: 'default', channel_id: ch1.id, conversation_id: c1.id,
+      direction: 'inbound', message_type: 'text', text_content: 'c1-m5', occurred_at: '2026-12-11T09:03:00.000Z',
+    });
+
+    // ดึงหน้าล่าสุด 2 ข้อความ -> ต้องเรียงเก่าไปใหม่ [c1-m4, c1-m5]
+    const latest = await (await req('GET', `/api/line/customer-chat/conversations/${c1.id}/messages?limit=2`)).json();
+    assert.deepEqual(latest.items.map((m) => m.text), ['c1-m4', 'c1-m5']);
+    assert.equal(latest.pageInfo.hasOlder, true);
+    assert.equal(latest.pageInfo.hasNewer, false);
+    assert.ok(latest.pageInfo.olderCursor);
+    assert.ok(latest.pageInfo.newerCursor);
+
+    // Load Older ด้วย before -> ต้องได้ [c1-m2-tie-a, c1-m3-tie-b] เรียง ASC คงที่
+    const older1 = await (await req('GET', `/api/line/customer-chat/conversations/${c1.id}/messages?limit=2&before=${encodeURIComponent(latest.pageInfo.olderCursor)}`)).json();
+    assert.deepEqual(older1.items.map((m) => m.text), ['c1-m2-tie-a', 'c1-m3-tie-b']);
+    assert.equal(older1.pageInfo.hasOlder, true);
+
+    const older2 = await (await req('GET', `/api/line/customer-chat/conversations/${c1.id}/messages?limit=2&before=${encodeURIComponent(older1.pageInfo.olderCursor)}`)).json();
+    assert.deepEqual(older2.items.map((m) => m.text), ['c1-m1']);
+    assert.equal(older2.pageInfo.hasOlder, false);
+    assert.equal(older2.pageInfo.olderCursor, null);
+
+    // Incremental Poll ด้วย after -> ได้เฉพาะข้อความใหม่กว่า c1-m3-tie-b เรียง ASC [c1-m4, c1-m5]
+    const newer = await (await req('GET', `/api/line/customer-chat/conversations/${c1.id}/messages?limit=5&after=${encodeURIComponent(older1.pageInfo.newerCursor)}`)).json();
+    assert.deepEqual(newer.items.map((m) => m.text), ['c1-m4', 'c1-m5']);
+    assert.equal(newer.pageInfo.hasNewer, false);
+
+    // Validation errors -> 400
+    assert.equal((await req('GET', `/api/line/customer-chat/conversations/${c1.id}/messages?before=${encodeURIComponent(latest.pageInfo.olderCursor)}&after=${encodeURIComponent(latest.pageInfo.newerCursor)}`)).status, 400);
+    assert.equal((await req('GET', '/api/line/customer-chat/conversations?cursor=not-a-valid-cursor')).status, 400);
+    assert.equal((await req('GET', '/api/line/customer-chat/conversations?limit=500')).status, 400);
+    assert.equal((await req('GET', '/api/line/customer-chat/conversations/not-a-uuid')).status, 400);
+  } finally {
+    server.close();
+  }
+});

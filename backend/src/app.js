@@ -9,6 +9,12 @@ import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
 import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
 import {
+  getCustomerChatConversation,
+  listCustomerChatChannels,
+  listCustomerChatConversations,
+  listCustomerChatMessages,
+} from './lib/line-customer-chat.js';
+import {
   getAgentProfile, getWorkspacePrefs, listFollowUps, listProducts, saveAgentProfile, saveFollowUp, saveProduct, saveWorkspacePrefs,
 } from './lib/sales.js';
 
@@ -167,6 +173,23 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   app.post('/api/line/chat', requireStaff, requireLineChatAdmin, async (req, res) => {
     await sendLineChat(repo, line, req.body);
     res.json({ ok: true });
+  });
+
+  // ---------- LINE Native Customer Chat (1:1) — Read APIs (Work Package 1) ----------
+  app.get('/api/line/customer-chat/channels', requireStaff, async (req, res) => {
+    res.json(await listCustomerChatChannels(repo, req.user, config, req.query));
+  });
+
+  app.get('/api/line/customer-chat/conversations', requireStaff, async (req, res) => {
+    res.json(await listCustomerChatConversations(repo, req.user, config, req.query));
+  });
+
+  app.get('/api/line/customer-chat/conversations/:conversationId', requireStaff, async (req, res) => {
+    res.json(await getCustomerChatConversation(repo, req.user, config, req.params.conversationId, req.query));
+  });
+
+  app.get('/api/line/customer-chat/conversations/:conversationId/messages', requireStaff, async (req, res) => {
+    res.json(await listCustomerChatMessages(repo, req.user, config, req.params.conversationId, req.query));
   });
 
   // ทดสอบส่งข้อความเข้ากลุ่ม LINE (หน้า Settings)

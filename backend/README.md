@@ -102,6 +102,212 @@ Endpoint แปลง `callerNumber`, `start_time`, `end_time` และ `conver
 
 เปิดใช้กับบัญชีที่ได้รับสิทธิ์โดยตั้ง `app_metadata.line_chat_admin` เป็น `true` ผ่าน Supabase Auth Admin API เท่านั้น หน้า Settings จะแสดงข้อความล่าสุด 50 รายการจากกลุ่มที่ผูกไว้ รวมข้อความที่ส่งจากกล่องแชทและข้อความตัวอักษรจาก LINE ตั้งแต่เริ่มเชื่อมแชท
 
+---
+
+### LINE Native Customer Chat (1:1) — Backend Foundation (Work Package 1)
+
+ระบบแชทลูกค้า LINE 1:1 แบบ Multi-Tenant / Multi-LINE OA ที่แยกออกจาก LINE Group Chat (`line_chat_messages`) และ BOTNOI Voicebot (`calls`) อย่างชัดเจน
+
+#### 1. Schema / Data Model Summary
+
+รัน Migration [20261211_line_native_customer_chat.sql](supabase/migrations/20261211_line_native_customer_chat.sql) (สำหรับโปรเจกต์เดิม) หรือ [schema.sql](supabase/schema.sql) (สำหรับโปรเจกต์ใหม่) เพื่อสร้าง 6 ตารางใหม่:
+
+| ตาราง | หน้าที่ | Constraints / Indexes สำคัญ |
+|---|---|---|
+| `public.projects` | Registry ของ Tenant/Project (seed `'default'` อัตโนมัติ) | `id` PK (`^[a-z0-9][a-z0-9_-]{0,63}$`) |
+| `public.project_members` | สิทธิ์เข้าถึงระดับ Project สำหรับ Backend และ RLS | `PRIMARY KEY (project_id, user_id)`, index `(user_id, project_id)` |
+| `public.line_channels` | ผูก LINE OA กับ Project (**ห้ามเก็บ Secret/Token ใน DB**) | `UNIQUE (project_id, channel_key)`, `UNIQUE (id, project_id)`, partial unique index `destination_user_id` (ให้ WP2 map `webhook.destination`) |
+| `public.line_customer_identities` | ข้อมูลลูกค้า LINE ภายใต้ Project + LINE OA (`display_name`, `picture_url` nullable, optional FK `linked_customer_id -> customers(id)`) | Composite FK `(channel_id, project_id)`, `UNIQUE (project_id, channel_id, line_user_id)` |
+| `public.line_conversations` | บทสนทนา `customer_1to1` + denormalized `last_message_*`, `last_inbound_at`, `unread_count` | Composite FKs ไปยัง `line_channels` และ `line_customer_identities`, `UNIQUE (project_id, channel_id, line_user_id)`, indexes `(project_id, last_message_at DESC NULLS LAST, id DESC)` และ `(project_id, channel_id, status, last_message_at DESC NULLS LAST, id DESC)` |
+| `public.line_customer_messages` | ข้อความ `inbound`/`outbound` แยกจาก Group Chat | Composite FKs, 3 partial unique indexes สำหรับ Idempotency (`line_message_id`, `line_webhook_event_id`, `client_request_id`) ภายใต้ `(project_id, channel_id)`, ordering index `(project_id, conversation_id, occurred_at DESC, id DESC)` |
+
+- **Atomic Transactional Write (`public.record_line_customer_message`):** ล็อกแถว `line_conversations` (`FOR UPDATE`), ตรวจ Idempotency Key ก่อน insert (ป้องกัน duplicate redelivery), และอัปเดต `last_message_*` เฉพาะเมื่อ `(occurred_at, id) > (last_message_at, last_message_id)` เพื่อป้องกัน Out-of-order event ย้อน preview กลับผิดพลาด
+- **RLS (Fail-Closed):** เปิด RLS ทุกตารางใหม่, `REVOKE ALL` จาก `anon`, ให้ `authenticated` อ่าน (`SELECT`) ได้เฉพาะ Project ที่มีสิทธิ์ผ่าน `public.user_has_project_access(project_id)` (ตรวจ `project_members` หรือ JWT `app_metadata.project_id` / `app_metadata.project_ids` เท่านั้น — ไม่อ่าน `user_metadata`), การเขียนทำผ่าน Backend `service_role` เท่านั้น
+
+#### 2. การ Assign สิทธิ์ Staff เดิมเข้า Project `'default'`
+
+สำหรับโปรเจกต์ Supabase เดิมที่มีบัญชีพนักงานอยู่แล้ว ให้เพิ่มสิทธิ์ด้วยวิธีใดวิธีหนึ่ง:
+
+```sql
+-- วิธีที่ 1 (แนะนำ): เพิ่มสมาชิกในตาราง project_members
+insert into public.project_members (project_id, user_id, role)
+select 'default', id, 'staff'
+from auth.users
+on conflict (project_id, user_id) do nothing;
+```
+
+หรือ **วิธีที่ 2:** ตั้งค่า `app_metadata.project_ids = ["default"]` ผ่าน Supabase Auth Admin API (ห้ามตั้งใน `user_metadata`)
+
+#### 3. Rollback SQL (สำหรับถอน Migration นี้โดยไม่กระทบตารางเดิม)
+
+```sql
+drop function if exists public.record_line_customer_message(
+  text, uuid, uuid, text, text, text, jsonb, text, text, text, text, text, uuid, timestamptz, timestamptz, text, uuid
+);
+drop table if exists public.line_customer_messages;
+drop table if exists public.line_conversations;
+drop table if exists public.line_customer_identities;
+drop table if exists public.line_channels;
+drop table if exists public.project_members;
+drop table if exists public.projects;
+drop function if exists public.user_has_project_access(text);
+```
+
+#### 4. API Contract (สำหรับ Work Package 2 & 3)
+
+- **Authentication:** `Authorization: Bearer <Supabase access token>` (ตรวจผ่าน `requireStaff`)
+- **Authorization & Tenant Isolation:** Backend ตรวจ `allowedProjectIds` จาก `project_members` และ `user.app_metadata` เสมอ (ไม่เชื่อ `projectId`/`channelId` จาก Client และไม่ใช้ `user_metadata`)
+- **Standard Error Format:** `{ "error": "<ข้อความ>" }`
+  - `400 Bad Request`: พารามิเตอร์ไม่ถูกต้อง (`UUID`, `projectId`, `status`, `limit`, `cursor`, หรือส่ง `before` กับ `after` พร้อมกัน)
+  - `401 Unauthorized`: ไม่มีหรือไม่ผ่านการยืนยันตัวตน
+  - `403 Forbidden`: ไม่มีสิทธิ์ใน Project หรือระบุ `projectId`/`channelId` นอกสิทธิ์
+  - `404 Not Found`: ไม่พบ `conversationId` ภายใต้ Project ที่ผู้ใช้มีสิทธิ์
+
+##### 4.1 `GET /api/line/customer-chat/channels`
+ดึงรายการ LINE OA ที่ผู้ใช้มีสิทธิ์เข้าถึง
+- **Query Params:** `projectId?`, `status?` (`active` | `inactive`)
+- **Response `200`:**
+```json
+{
+  "projectIds": ["default"],
+  "items": [
+    {
+      "id": "8e3b9f10-1234-4abc-8def-000000000001",
+      "projectId": "default",
+      "channelKey": "default",
+      "channelId": "2001234567",
+      "displayName": "Plasom Official",
+      "basicId": "@plasom",
+      "status": "active",
+      "createdAt": "2026-12-11T05:00:00.000Z",
+      "updatedAt": "2026-12-11T05:00:00.000Z"
+    }
+  ]
+}
+```
+
+##### 4.2 `GET /api/line/customer-chat/conversations`
+ดึงรายการ Customer 1:1 Conversations แบบ Keyset Pagination เรียง `last_message_at DESC NULLS LAST, id DESC`
+- **Query Params:**
+  - `projectId?`: กรองตาม Project (ต้องอยู่ในสิทธิ์)
+  - `channelId?`: UUID ของ LINE Channel (ต้องอยู่ในสิทธิ์)
+  - `status?`: `open` | `pending` | `resolved` | `archived`
+  - `limit?`: จำนวนต่อหน้า `1..100` (default `20`)
+  - `cursor?`: opaque base64url cursor จาก `pageInfo.nextCursor`
+- **Response `200`:**
+```json
+{
+  "items": [
+    {
+      "id": "9f1c2d30-1234-4abc-8def-000000000010",
+      "projectId": "default",
+      "channelId": "8e3b9f10-1234-4abc-8def-000000000001",
+      "channel": {
+        "id": "8e3b9f10-1234-4abc-8def-000000000001",
+        "projectId": "default",
+        "channelKey": "default",
+        "channelId": "2001234567",
+        "displayName": "Plasom Official",
+        "basicId": "@plasom",
+        "status": "active",
+        "createdAt": "2026-12-11T05:00:00.000Z",
+        "updatedAt": "2026-12-11T05:00:00.000Z"
+      },
+      "conversationType": "customer_1to1",
+      "status": "open",
+      "customer": {
+        "id": "7a2b3c40-1234-4abc-8def-000000000005",
+        "lineUserId": "U1234567890abcdef",
+        "displayName": "คุณสมชาย",
+        "pictureUrl": "https://profile.line-scdn.net/...",
+        "statusMessage": null,
+        "language": "th",
+        "profileSyncedAt": "2026-12-11T05:00:00.000Z",
+        "linkedCustomerId": null
+      },
+      "lastMessage": {
+        "id": "5b4c3d20-1234-4abc-8def-000000000100",
+        "direction": "inbound",
+        "messageType": "text",
+        "preview": "สนใจหินแกรนิตดำครับ",
+        "occurredAt": "2026-12-11T05:10:00.000Z"
+      },
+      "lastMessageAt": "2026-12-11T05:10:00.000Z",
+      "lastInboundAt": "2026-12-11T05:10:00.000Z",
+      "unreadCount": 1,
+      "createdAt": "2026-12-11T05:00:00.000Z",
+      "updatedAt": "2026-12-11T05:10:00.000Z"
+    }
+  ],
+  "pageInfo": {
+    "limit": 20,
+    "hasMore": false,
+    "nextCursor": null
+  }
+}
+```
+
+##### 4.3 `GET /api/line/customer-chat/conversations/:conversationId`
+ดึงรายละเอียด Conversation + Customer + Channel
+- **Path / Query Params:** `conversationId` (UUID), `projectId?`
+- **Response `200`:** `{ "conversation": { ...ConversationDTO } }`
+
+##### 4.4 `GET /api/line/customer-chat/conversations/:conversationId/messages`
+ดึงประวัติข้อความของ Conversation แบบ Keyset Pagination โดย `items` เรียงจากเก่า → ใหม่เสมอ (`occurred_at ASC, id ASC`)
+- **Path / Query Params:**
+  - `conversationId` (UUID), `projectId?`
+  - `limit?`: `1..100` (default `50`)
+  - `before?`: opaque cursor จาก `pageInfo.olderCursor` สำหรับโหลดข้อความเก่ากว่า (prepend หน้า array เดิมได้ทันที)
+  - `after?`: opaque cursor จาก `pageInfo.newerCursor` สำหรับดึงข้อความใหม่กว่า / polling catch-up (ห้ามส่งพร้อม `before`)
+- **Response `200`:**
+```json
+{
+  "conversationId": "9f1c2d30-1234-4abc-8def-000000000010",
+  "projectId": "default",
+  "channelId": "8e3b9f10-1234-4abc-8def-000000000001",
+  "items": [
+    {
+      "id": "5b4c3d20-1234-4abc-8def-000000000100",
+      "conversationId": "9f1c2d30-1234-4abc-8def-000000000010",
+      "projectId": "default",
+      "channelId": "8e3b9f10-1234-4abc-8def-000000000001",
+      "direction": "inbound",
+      "messageType": "text",
+      "text": "สนใจหินแกรนิตดำครับ",
+      "payload": {},
+      "lineMessageId": "531234567890",
+      "clientRequestId": null,
+      "deliveryStatus": "received",
+      "deliveryError": null,
+      "senderUserId": null,
+      "occurredAt": "2026-12-11T05:10:00.000Z",
+      "sentAt": null,
+      "createdAt": "2026-12-11T05:10:01.000Z"
+    }
+  ],
+  "pageInfo": {
+    "limit": 50,
+    "hasOlder": false,
+    "olderCursor": null,
+    "hasNewer": false,
+    "newerCursor": "eyJ0IjoiMjAyNi0xMi0xMVQwNToxMDowMC4wMDBaIiwiaWQiOiI1YjRjM2QyMC0xMjM0LTRhYmMtOGRlZi0wMDAwMDAwMDAxMDAifQ"
+  }
+}
+```
+
+##### 4.5 Reserved Contract สำหรับ Work Package 2 (ยังไม่ Implement ใน WP1)
+- `POST /api/line/customer-chat/conversations/:conversationId/messages` — ส่งข้อความตอบกลับลูกค้าผ่าน LINE Messaging API (`{ "type": "text", "text": "...", "clientRequestId": "<uuid>" }`) โดยใช้ `repo.recordLineCustomerMessage` (`delivery_status: 'pending'`) และ `repo.updateLineCustomerMessageDelivery` (`sent` / `failed`)
+- ขยาย `POST /api/line/webhook` — รับ Inbound 1:1 Event โดย map `payload.destination` ผ่าน `repo.findLineChannelByDestination`
+
+#### 5. Environment Variables & วิธีรันทดสอบ
+- `LINE_DEFAULT_PROJECT_ID` (default: `default`) — Project ID เริ่มต้นสำหรับโหมดเดโม/Single-project
+- `LINE_DEFAULT_CHANNEL_KEY` (default: `default`) — Channel key เริ่มต้น (ไม่มี Secret/Token ใน Source Code หรือ Database)
+- รันชุดทดสอบทั้งหมดใน `backend/`:
+  ```bash
+  cd backend
+  npm test
+  ```
+
 ## ข้อจำกัดของ LINE ที่ระบบจัดการให้แล้ว
 
 - ข้อความตัวอักษร 1 ข้อความยาวได้ไม่เกิน 5,000 ตัวอักษร ระบบตัดให้อัตโนมัติ (`src/lib/message.js`)
