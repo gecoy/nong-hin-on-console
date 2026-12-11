@@ -12,9 +12,10 @@ import {
 } from '@/components/Icons.jsx';
 import { formatPhone } from '@/lib/phone.js';
 import {
-  DAY_KEYS, DEFAULT_SCHEDULE, ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, loadLowMinutes, loadSchedule, monthMinutesUsed, callerCompany, callerName, durationSec, formatDate,
+  DAY_KEYS, DEFAULT_SCHEDULE, ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, monthMinutesUsed, callerCompany, callerName, durationSec, formatDate,
   formatDuration, formatLongToday, formatTime, greeting, initialOf, isToday, needsFollowUp,
 } from '@/lib/format.js';
+import { useWorkspacePrefs } from '@/lib/workspace.js';
 
 const FILTERS = [
   ['all', 'ทั้งหมด'],
@@ -112,16 +113,9 @@ export default function Dashboard() {
   const [range, setRange] = useState('today');
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
-  const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE);
-  const [lowMinutes, setLowMinutes] = useState(null);
-
-  useEffect(() => {
-    const load = () => { setSchedule(loadSchedule()); setLowMinutes(loadLowMinutes()); };
-    load();
-    window.addEventListener('nong-hinon-settings', load);
-    window.addEventListener('storage', load);
-    return () => { window.removeEventListener('nong-hinon-settings', load); window.removeEventListener('storage', load); };
-  }, []);
+  const prefs = useWorkspacePrefs();
+  const schedule = prefs?.schedule ?? DEFAULT_SCHEDULE;
+  const lowMinutes = prefs?.lowMinutes ?? null;
 
   const customerById = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
   const todayCalls = useMemo(() => calls.filter((c) => isToday(c.started_at)), [calls]);

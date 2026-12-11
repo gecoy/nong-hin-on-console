@@ -5,8 +5,9 @@ import { BACKEND_URL, supabase } from '@/lib/supabase.js';
 import { ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import {
-  DAY_LABELS, DEFAULT_LOW_MINUTES, LINE_TEXT_LIMIT, MONTHLY_MINUTES, loadLowMinutes, loadSchedule, saveLocalSettings,
+  DAY_LABELS, DEFAULT_LOW_MINUTES, LINE_TEXT_LIMIT, MONTHLY_MINUTES,
 } from '@/lib/format.js';
+import { saveWorkspacePrefs, useWorkspacePrefs } from '@/lib/workspace.js';
 import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
@@ -43,18 +44,21 @@ export default function SettingsPage() {
   const [schedule, setSchedule] = useState(null);
   const [lowMinutes, setLowMinutes] = useState(String(DEFAULT_LOW_MINUTES));
   const [hoursDirty, setHoursDirty] = useState(false);
+  const [savingHours, setSavingHours] = useState(false);
+  const workspace = useWorkspacePrefs();
 
   useEffect(() => {
-    setSchedule(loadSchedule());
-    setLowMinutes(String(loadLowMinutes()));
-  }, []);
+    if (!workspace || hoursDirty) return;
+    setSchedule(workspace.schedule);
+    setLowMinutes(String(workspace.lowMinutes));
+  }, [workspace, hoursDirty]);
 
   function setDay(key, patch) {
     setSchedule((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
     setHoursDirty(true);
   }
 
-  function saveHours(event) {
+  async function saveHours(event) {
     event.preventDefault();
     const bad = WEEK.find((key) => schedule[key].on && schedule[key].open >= schedule[key].close);
     if (bad) {
@@ -66,9 +70,17 @@ export default function SettingsPage() {
       setNotice({ ok: false, text: `ตั้งการแจ้งเตือนได้ 0 ถึง ${MONTHLY_MINUTES} นาที` });
       return;
     }
-    saveLocalSettings({ schedule, lowMinutes: minutes });
-    setHoursDirty(false);
-    setNotice({ ok: true, text: 'บันทึกเวลาทำการและการแจ้งเตือนนาทีแล้ว' });
+    setNotice(null);
+    setSavingHours(true);
+    try {
+      await saveWorkspacePrefs({ schedule, lowMinutes: minutes });
+      setHoursDirty(false);
+      setNotice({ ok: true, text: 'บันทึกเวลาทำการและการแจ้งเตือนนาทีแล้ว' });
+    } catch (error) {
+      setNotice({ ok: false, text: error.message || 'บันทึกเวลาทำการไม่สำเร็จ' });
+    } finally {
+      setSavingHours(false);
+    }
   }
 
   useEffect(() => {
@@ -236,9 +248,8 @@ export default function SettingsPage() {
               <input type="number" inputMode="numeric" min={0} max={MONTHLY_MINUTES} step={1} value={lowMinutes} onChange={(e) => { setLowMinutes(e.target.value); setHoursDirty(true); }} />
               <span className="hint">แพ็กเกจ {MONTHLY_MINUTES} นาทีต่อเดือน · ใส่ 0 เพื่อปิดการแจ้งเตือน</span>
             </label>
-            <p className="hint">ค่านี้เก็บไว้ในเบราว์เซอร์เครื่องนี้</p>
             <div className="actions">
-              <button type="submit" className="btn btn-gold" disabled={!hoursDirty}>บันทึกเวลาทำการ</button>
+              <button type="submit" className="btn btn-gold" disabled={!hoursDirty || savingHours}>{savingHours ? 'กำลังบันทึก…' : 'บันทึกเวลาทำการ'}</button>
             </div>
           </form>
           <section className="card settings-card settings-forwarding" aria-labelledby="forwarding-title">

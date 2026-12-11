@@ -6,7 +6,9 @@ import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, 
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
 import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
-import { getAgentProfile, listFollowUps, listProducts, saveAgentProfile, saveFollowUp, saveProduct } from './lib/sales.js';
+import {
+  getAgentProfile, getWorkspacePrefs, listFollowUps, listProducts, saveAgentProfile, saveFollowUp, saveProduct, saveWorkspacePrefs,
+} from './lib/sales.js';
 
 export function createApp({ config = loadConfig(), repo, line } = {}) {
   repo ??= config.supabaseUrl && config.supabaseServiceKey
@@ -178,6 +180,10 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
     await repo.setSetting('summary_prefs', prefs);
     res.json(prefs);
   });
+
+  // เวลาทำการรายสัปดาห์ + การเตือนนาทีใกล้หมด (ใช้ร่วมกันทุกเครื่อง)
+  app.get('/api/settings/workspace', requireStaff, async (_req, res) => res.json(await getWorkspacePrefs(repo)));
+  app.put('/api/settings/workspace', requireStaff, async (req, res) => res.json(await saveWorkspacePrefs(repo, req.body)));
 
   // ---------- error ----------
   app.use((req, res) => res.status(404).json({ error: `ไม่พบ ${req.method} ${req.path}` }));

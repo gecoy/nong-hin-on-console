@@ -6,10 +6,19 @@ import { bangkokDay } from '@/lib/format.js';
 import { useData } from '@/lib/store.jsx';
 import { isDemoMode } from '@/lib/supabase.js';
 import { readDemoValue, staffRequest } from '@/lib/staff.js';
+import { mockProducts } from '@/lib/mock.js';
 
 const DEMO_KEY = 'nong-hinon-demo-products';
 const DEFAULT_PRODUCT = { name: '', category: '', description: '', enabled: true };
-const normalize = (value) => value?.trim().normalize('NFC').toLocaleLowerCase('th');
+const normalize = (value) => value?.trim().normalize('NFC').toLocaleLowerCase('th') ?? '';
+// ชนิดหินที่ลูกค้าพูด ("แกรนิตดำ ขัดเงา") จับคู่กับชื่อสินค้า ("แกรนิตดำ Absolute Black") ด้วยคำแรกของชื่อ
+const firstWord = (value) => normalize(value).split(/\s+/)[0];
+function mentions(stoneType, productName) {
+  const said = normalize(stoneType);
+  const name = normalize(productName);
+  if (!said || !name) return false;
+  return said.includes(name) || name.includes(said) || said.includes(firstWord(name)) || firstWord(said) === firstWord(name);
+}
 
 export default function ProductsPage() {
   const { calls } = useData();
@@ -23,7 +32,7 @@ export default function ProductsPage() {
 
   useEffect(() => {
     if (isDemoMode) {
-      setProducts(readDemoValue(DEMO_KEY, []));
+      setProducts(readDemoValue(DEMO_KEY, mockProducts));
       return;
     }
     const controller = new AbortController();
@@ -33,15 +42,13 @@ export default function ProductsPage() {
     return () => controller.abort();
   }, []);
 
-  const enquiries = useMemo(() => {
-    const counts = new Map();
+  const monthStones = useMemo(() => {
     const month = bangkokDay().slice(0, 7);
-    for (const call of calls) {
-      const name = normalize(call.enquiry?.stone_type);
-      if (name && bangkokDay(Date.parse(call.started_at)).startsWith(month)) counts.set(name, (counts.get(name) || 0) + 1);
-    }
-    return counts;
+    return calls
+      .filter((call) => call.enquiry?.stone_type && bangkokDay(Date.parse(call.started_at)).startsWith(month))
+      .map((call) => call.enquiry.stone_type);
   }, [calls]);
+  const enquiryCount = (name) => monthStones.filter((stone) => mentions(stone, name)).length;
   const categories = [...new Set((products ?? []).map((item) => item.category))].sort((a, b) => a.localeCompare(b, 'th'));
   const visible = (products ?? []).filter((item) => (!category || item.category === category) && normalize(item.name).includes(normalize(query)));
 
@@ -106,14 +113,14 @@ export default function ProductsPage() {
                     <td><strong>{item.name}</strong>{item.description && <p className="muted small product-description">{item.description}</p>}</td>
                     <td>{item.category}</td>
                     <td><span className="chip">{item.enabled ? 'เปิด' : 'ปิด'}</span></td>
-                    <td>{enquiries.get(normalize(item.name)) ?? 0}</td>
+                    <td>{enquiryCount(item.name)}</td>
                     <td><button type="button" className="link-btn" aria-label={`แก้ไข ${item.name}`} onClick={() => { setSaved(false); setError(''); setDraft(item); }}>แก้ไข</button></td>
                   </tr>
                 ))}</tbody>
               </table>
             </div>
           ) : <p className="empty">{products.length ? 'ไม่พบสินค้าตามตัวกรอง' : 'ยังไม่มีสินค้า'}</p>}
-          {visible.length > 0 && <p className="catalog-note muted small">นับจากชื่อสินค้าที่ตรงกับชนิดหินในรายละเอียดสาย</p>}
+          {visible.length > 0 && <p className="catalog-note muted small">นับจากชนิดหินที่ลูกค้าแจ้งในสาย เทียบกับชื่อสินค้า</p>}
         </section>
       ) : !error && <p className="muted" role="status">กำลังโหลดสินค้า…</p>}
     </main>

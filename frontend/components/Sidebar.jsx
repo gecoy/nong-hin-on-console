@@ -8,7 +8,8 @@ import { Brand, BrandMark, Veins } from './Brand.jsx';
 import { isDemoMode } from '@/lib/supabase.js';
 import { displayName, useAuth } from '@/lib/auth.jsx';
 import { useData } from '@/lib/store.jsx';
-import { MONTHLY_MINUTES, bangkokDay, durationSec, loadLowMinutes } from '@/lib/format.js';
+import { MONTHLY_MINUTES, bangkokDay, durationSec } from '@/lib/format.js';
+import { useWorkspacePrefs } from '@/lib/workspace.js';
 
 export const APP_LINKS = [
   { href: '/dashboard', label: 'Dashboard', icon: GridIcon },
@@ -27,15 +28,7 @@ export default function Sidebar() {
   const [clock, setClock] = useState(() => Date.now());
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [preferenceLoaded, setPreferenceLoaded] = useState(false);
-  const [lowMinutes, setLowMinutes] = useState(null);
-
-  useEffect(() => {
-    const load = () => setLowMinutes(loadLowMinutes());
-    load();
-    window.addEventListener('nong-hinon-settings', load);
-    window.addEventListener('storage', load);
-    return () => { window.removeEventListener('nong-hinon-settings', load); window.removeEventListener('storage', load); };
-  }, []);
+  const lowMinutes = useWorkspacePrefs()?.lowMinutes ?? null;
 
   useEffect(() => {
     const saved = window.localStorage.getItem('nong-hin-on-sidebar-collapsed');

@@ -4,6 +4,15 @@ import { httpError } from './pipeline.js';
 const PRODUCT_PREFIX = 'sales-product:';
 const FOLLOW_UP_PREFIX = 'sales-follow-up:';
 const AGENT_PROFILE_KEY = 'sales-agent-profile';
+const WORKSPACE_KEY = 'workspace_prefs';
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+// เวลาทำการรายสัปดาห์ + จำนวนนาทีที่ให้เตือน (ค่าเริ่ม จ.–ศ. 09:00–17:00, เตือนเมื่อเหลือ 100 นาที)
+export const DEFAULT_WORKSPACE = {
+  schedule: Object.fromEntries(DAYS.map((day, i) => [day, { on: i >= 1 && i <= 5, open: '09:00', close: '17:00' }])),
+  lowMinutes: 100,
+};
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function text(value, max, label, required = false) {
@@ -74,4 +83,28 @@ export async function saveFollowUp(repo, id, status) {
   if (!(await repo.getCustomer(id))) throw httpError(404, 'ไม่พบลูกค้า');
   await repo.setSetting(FOLLOW_UP_PREFIX + id, status);
   return { status };
+}
+
+export async function getWorkspacePrefs(repo) {
+  const saved = await repo.getSetting(WORKSPACE_KEY);
+  return saved ? { ...DEFAULT_WORKSPACE, ...saved, schedule: { ...DEFAULT_WORKSPACE.schedule, ...saved.schedule } } : DEFAULT_WORKSPACE;
+}
+
+export async function saveWorkspacePrefs(repo, input) {
+  const schedule = {};
+  for (const day of DAYS) {
+    const value = input?.schedule?.[day];
+    if (!value || typeof value.on !== 'boolean' || !TIME.test(value.open) || !TIME.test(value.close)
+      || (value.on && value.open >= value.close)) {
+      throw httpError(400, 'เวลาทำการไม่ถูกต้อง (เวลาปิดต้องหลังเวลาเปิด)');
+    }
+    schedule[day] = { on: value.on, open: value.open, close: value.close };
+  }
+  const lowMinutes = input?.lowMinutes;
+  if (!Number.isInteger(lowMinutes) || lowMinutes < 0 || lowMinutes > 100000) {
+    throw httpError(400, 'จำนวนนาทีที่ให้เตือนไม่ถูกต้อง');
+  }
+  const prefs = { schedule, lowMinutes };
+  await repo.setSetting(WORKSPACE_KEY, prefs);
+  return prefs;
 }

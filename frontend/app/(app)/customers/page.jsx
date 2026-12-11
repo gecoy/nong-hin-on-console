@@ -355,21 +355,6 @@ export default function Customers() {
         />
       )}
 
-      <section className="card settings-card" aria-labelledby="outbound-title">
-        <div className="settings-head">
-          <span className="settings-icon"><PhoneIcon width={22} height={22} /></span>
-          <div>
-            <span className="eyebrow">Phase 2 · เฉพาะรายชื่อลูกค้าเก่าในตารางนี้เท่านั้น</span>
-            <h2 id="outbound-title">ระบบโทรออกแจ้งเตือนลูกค้าเก่า (Outbound Reminder)</h2>
-            <p>ต่อยอดฐานข้อมูลลูกค้าเก่าเพื่อแจ้งคิวส่งหินหรือเตือนรอบสั่งซื้อในอนาคต</p>
-          </div>
-        </div>
-        <div className="quota-box">
-          <strong>ตัวอย่างการแจ้งเตือน</strong>
-          <p>“สวัสดีค่ะคุณลูกค้า ขอแจ้งเตือนคิวจัดส่งหินของท่าน และยืนยันกำหนดการกับฝ่ายขายค่ะ”</p>
-          <span className="hint">พรีวิว Phase 2 เท่านั้น · ยังไม่มีการโทรออกจริง</span>
-        </div>
-      </section>
     </main>
   );
 }

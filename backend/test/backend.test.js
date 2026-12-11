@@ -410,6 +410,25 @@ test('staff จัดการสินค้า และ MCP ค้นได�
   } finally { server.close(); }
 });
 
+test('เวลาทำการและการเตือนนาทีเก็บที่ backend ใช้ร่วมกันทุกเครื่อง', async () => {
+  const { server, req } = await startApp();
+  try {
+    const first = await (await req('GET', '/api/settings/workspace')).json();
+    assert.equal(first.schedule.mon.on, true);
+    assert.equal(first.schedule.sun.on, false);
+    assert.equal(first.lowMinutes, 100);
+    const schedule = { ...first.schedule, sat: { on: true, open: '09:00', close: '12:00' } };
+    const saved = await req('PUT', '/api/settings/workspace', { schedule, lowMinutes: 50 });
+    assert.equal(saved.status, 200);
+    const again = await (await req('GET', '/api/settings/workspace')).json();
+    assert.deepEqual(again.schedule.sat, { on: true, open: '09:00', close: '12:00' });
+    assert.equal(again.lowMinutes, 50);
+    const bad = { ...schedule, mon: { on: true, open: '18:00', close: '09:00' } };
+    assert.equal((await req('PUT', '/api/settings/workspace', { schedule: bad, lowMinutes: 50 })).status, 400);
+    assert.equal((await req('PUT', '/api/settings/workspace', { schedule, lowMinutes: -1 })).status, 400);
+  } finally { server.close(); }
+});
+
 test('MCP อ่านโปรไฟล์ที่พนักงานบันทึก และสถานะฝ่ายขายบันทึกแยกจากสถานะสาย', async () => {
   const { server, req, repo } = await startApp();
   try {
