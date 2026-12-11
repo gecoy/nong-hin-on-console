@@ -3,14 +3,26 @@ import { autoSummarizeAndPush, cleanEnquiry, httpError, recordCall } from './pip
 
 const TURN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+(?:\[turn=[^\]]+\]\s+)?(Bot|User):\s*/;
 
-function parseAnalysis(analysis) {
-  if (analysis?.status !== 'succeeded' || !Array.isArray(analysis.fields)) return {};
+function analysisValues(analysis) {
   const values = new Map();
+  if (analysis?.status !== 'succeeded' || !Array.isArray(analysis.fields)) return values;
   for (const field of analysis.fields) {
     if (field?.status === 'extracted' && typeof field.value === 'string' && field.value.trim()) {
       values.set(field.name, field.value.trim());
     }
   }
+  return values;
+}
+
+// สรุปที่ Botnoi เขียนให้ (ช่อง Analysis: call_summary_th, call_summary_en) ไม่เกิน 3,000 ตัวอักษรต่อภาษา
+function parseSummary(analysis) {
+  const values = analysisValues(analysis);
+  const pick = (name) => values.get(name)?.slice(0, 3000);
+  return { summary: pick('call_summary_th'), summary_en: pick('call_summary_en') };
+}
+
+function parseAnalysis(analysis) {
+  const values = analysisValues(analysis);
 
   const enquiry = {};
   for (const [source, target] of [
@@ -102,7 +114,7 @@ export async function ingestBotnoiCall(repo, line, config, body = {}) {
     return { status: 200, body: { id, duplicate: true } };
   }
 
-  const call = await autoSummarizeAndPush(repo, line, config, id, { enquiry });
+  const call = await autoSummarizeAndPush(repo, line, config, id, { enquiry, summary: parseSummary(body.analysis) });
   await rememberNewCustomer(repo, call, enquiry);
   return { status: 201, body: { id, stage: call.stage } };
 }

@@ -74,14 +74,22 @@ export async function saveSummaryAndPush(repo, line, id, body) {
 }
 
 // 3.5) สรุปจาก transcript อัตโนมัติ แล้วส่งเข้า LINE ทันที
-export async function autoSummarizeAndPush(repo, line, config, id, { fetchImpl, enquiry } = {}) {
+// ถ้า Botnoi ส่งสรุปมา (summary.summary / summary.summary_en) ใช้ของ Botnoi และไม่เรียก AI ของเราซ้ำ
+export async function autoSummarizeAndPush(repo, line, config, id, { fetchImpl, enquiry, summary } = {}) {
   const call = await mustExist(repo, id);
   if (!Array.isArray(call.transcript) || call.transcript.length === 0) {
     throw httpError(400, 'สายนี้ยังไม่มีบทสนทนา');
   }
   const customer = call.caller_phone ? await repo.findCustomerByPhone(call.caller_phone) : null;
   const captured = { ...cleanEnquiry(call.enquiry), ...cleanEnquiry(enquiry) };
-  const result = await summarizeTranscript(call.transcript, { customer, enquiry: captured, config, fetchImpl });
+  const fromBotnoi = Boolean(summary?.summary || summary?.summary_en);
+  const result = await summarizeTranscript(call.transcript, {
+    customer, enquiry: captured, config: fromBotnoi ? {} : config, fetchImpl,
+  });
+  if (fromBotnoi) {
+    result.summary = summary.summary || result.summary;
+    result.summary_en = summary.summary_en || result.summary_en;
+  }
   return saveSummaryAndPush(repo, line, id, { ...result, enquiry: captured });
 }
 
