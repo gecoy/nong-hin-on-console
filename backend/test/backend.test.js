@@ -604,7 +604,8 @@ test('สรุปสายถามราคาหินไม่จัดเ�
   ]);
   assert.equal(summary.topic, 'สอบถามสินค้า');
   assert.match(summary.summary, /20 แผ่น/);
-  assert.match(summary.summary_en, /Caller excerpts \(original language\)/);
+  assert.match(summary.summary_en, /Customer said \(Thai\)/);
+  assert.match(summary.summary, /ถามราคา/);
 });
 
 test('summarizeTranscript โหมด Mock LLM (fetchImpl) แปลงผลลัพธ์ JSON ถูกต้อง', async () => {
@@ -686,5 +687,53 @@ test('POST /api/calls/:id/auto-summarize สรุปจาก transcript แล
     assert.equal(updated.stage, 'sent');
     assert.equal(updated.topic, 'การขนส่ง');
     assert.equal(line.sent.length, 1);
+  } finally { server.close(); }
+});
+
+test('สรุปแบบไม่ใช้ AI ใช้ข้อมูลที่ยืนยันแล้ว ไม่ยกคำพูดเพี้ยนมาทั้งหมด', async () => {
+  const summary = await summarizeTranscript([
+    { role: 'customer', text: 'สนใจหินแกนิคดำครับ' },
+    { role: 'customer', text: 'ห้านาฬิกาหก- หกโมงสิบ หกสิบเซนติเมตร' },
+    { role: 'customer', text: 'แผ่นละเท่าไหร่ครับ' },
+  ], { enquiry: { name: 'ทีม', stone_type: 'หินแกรนิตดำ', size: '60 × 60 ซม.', quantity: '20 แผ่น', delivery_location: 'บางนา' } });
+  assert.match(summary.summary, /ต้องการ หินแกรนิตดำ ขนาด 60 × 60 ซม\. จำนวน 20 แผ่น ส่งที่ บางนา/);
+  assert.doesNotMatch(summary.summary, /หกโมงสิบ/);
+  assert.match(summary.summary_en, /Wants stone: หินแกรนิตดำ, size 60 × 60 ซม\., quantity 20 แผ่น, deliver to บางนา/);
+  assert.doesNotMatch(summary.summary_en, /Customer said/);
+  assert.equal(summary.caller_name, 'ทีม');
+});
+
+test('ค้นสินค้าภาษาไทยเจอแม้มีคำว่าหินนำหน้าหรือเสียงถอดผิด', async () => {
+  const { server, req } = await startApp();
+  try {
+    for (const name of ['แกรนิตดำ Absolute Black', 'หินอ่อนขาว Carrara']) {
+      await req('POST', '/api/products', { name, category: name.startsWith('แกรนิต') ? 'หินแกรนิต' : 'หินอ่อน', description: '', enabled: true });
+    }
+    const search = async (query) => {
+      const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'search_products', arguments: { query } } });
+      return JSON.parse((await res.json()).result.content[0].text);
+    };
+    const exact = await search('หินแกรนิตดำ');
+    assert.equal(exact.match, 'exact');
+    assert.equal(exact.products[0].name, 'แกรนิตดำ Absolute Black');
+    const related = await search('แกรนิตดำขัดเงา');
+    assert.equal(related.match, 'related');
+    assert.equal(related.products[0].name, 'แกรนิตดำ Absolute Black');
+    const closest = await search('แกนิคดำ');
+    assert.equal(closest.match, 'closest');
+    assert.equal(closest.products[0].name, 'แกรนิตดำ Absolute Black');
+  } finally { server.close(); }
+});
+
+test('สรุปที่ส่งเข้ากลุ่มเดียวกับแชท ขึ้นในแชทกลุ่ม LINE และไม่นับ "บริษัท" เป็นชื่อบริษัท', async () => {
+  const { server, req, repo } = await startApp({ settings: { line_group_id: 'Cgroup', line_chat_group_id: 'Cgroup' } });
+  try {
+    const res = await req('POST', '/api/calls', { caller_phone: '0812223344', summary: 'ทดสอบสรุป', enquiry: { name: 'ทีม', company: 'บริษัท' } });
+    const call = await res.json();
+    assert.equal(call.stage, 'sent');
+    assert.equal((await repo.getCall(call.id)).enquiry.company, undefined);
+    const chat = await repo.listLineMessages('Cgroup');
+    assert.equal(chat.length, 1);
+    assert.match(chat[0].body, /ทดสอบสรุป/);
   } finally { server.close(); }
 });

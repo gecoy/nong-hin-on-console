@@ -10,7 +10,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'search_products',
-    description: 'ค้นแค็ตตาล็อกสินค้าที่เปิดใช้งาน ใช้ชื่อ ชนิด หรือสเปกสั้น ๆ เป็นคำค้น ใช้ข้อมูลผลค้นหาโดยไม่เดาสต๊อกหรือราคา',
+    description: 'ค้นแค็ตตาล็อกสินค้าที่เปิดใช้งาน ใช้ชื่อ ชนิด หรือสเปกสั้น ๆ เป็นคำค้น ผลมี match: exact (ตรง), related (ใกล้เคียง), closest (ไม่ตรง ให้ถามลูกค้ายืนยันก่อน) ใช้ข้อมูลผลค้นหาโดยไม่เดาสต๊อกหรือราคา',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
   },
   {
@@ -82,7 +82,7 @@ export const MCP_TOOLS = [
 
 async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
   if (name === 'get_agent_profile') return getAgentProfile(repo);
-  if (name === 'search_products') return { products: await searchProducts(repo, args.query) };
+  if (name === 'search_products') return searchProducts(repo, args.query);
 
   if (name === 'lookup_customer') {
     const { phone, customer } = await lookupCaller(repo, args.phone);

@@ -47,15 +47,52 @@ export async function saveProduct(repo, id, input) {
   return product;
 }
 
+const clean = (value) => String(value || '').normalize('NFC').toLocaleLowerCase('th');
+const stripStone = (word) => word.replace(/^หิน(?=.)/, '');
+
+function bigrams(value) {
+  const chars = [...value.replace(/\s+/g, '')];
+  return new Set(chars.slice(1).map((char, i) => chars[i] + char));
+}
+
+// ความคล้ายของคำ (0–1) ใช้เมื่อเสียงถอดผิด เช่น "แกนิคดำ" กับ "แกรนิตดำ"
+function similarity(a, b) {
+  const x = bigrams(a);
+  const y = bigrams(b);
+  if (!x.size || !y.size) return 0;
+  let same = 0;
+  for (const pair of x) if (y.has(pair)) same += 1;
+  return (2 * same) / (x.size + y.size);
+}
+
+// ค้นสินค้าให้บอท: ภาษาไทยไม่มีเว้นวรรคและเสียงถอดผิดบ่อย จึงค้น 3 ขั้น
+// exact = ทุกคำค้นอยู่ในข้อมูลสินค้า · related = ชื่อสินค้าอยู่ในคำค้น · closest = ไม่เจอ ส่งรายการที่ใกล้เคียงที่สุดไปให้
 export async function searchProducts(repo, input) {
-  const query = text(input, 180, 'คำค้นสินค้า', true).normalize('NFC').toLocaleLowerCase('th');
-  const terms = query.split(/\s+/);
-  const products = await listProducts(repo);
-  return products.filter(({ enabled, name, category, description }) => {
-    if (!enabled) return false;
-    const searchable = `${name} ${category} ${description}`.normalize('NFC').toLocaleLowerCase('th');
-    return terms.every((term) => searchable.includes(term));
-  }).slice(0, 8).map(({ id, name, category, description }) => ({ id, name, category, description }));
+  const query = clean(text(input, 180, 'คำค้นสินค้า', true));
+  const terms = query.split(/\s+/).map(stripStone).filter(Boolean);
+  const products = (await listProducts(repo)).filter(({ enabled }) => enabled);
+  const searchable = (item) => clean(`${item.name} ${item.category} ${item.description}`);
+  const firstWord = (item) => stripStone(clean(item.name).split(/\s+/)[0]);
+  const joined = terms.join('');
+
+  let match = 'exact';
+  let found = products.filter((item) => terms.every((term) => searchable(item).includes(term)));
+  if (!found.length) {
+    match = 'related';
+    found = products.filter((item) => firstWord(item) && joined.includes(firstWord(item)));
+  }
+  if (!found.length) {
+    match = 'closest';
+    found = products
+      .map((item) => ({ item, score: Math.max(similarity(joined, firstWord(item)), similarity(joined, clean(item.name))) }))
+      .sort((a, b) => b.score - a.score)
+      .map(({ item }) => item);
+  }
+  return {
+    match,
+    note: match === 'closest' ? 'ไม่พบสินค้าตรงคำค้น นี่คือรายการที่ใกล้เคียงที่สุด ให้ถามลูกค้ายืนยันก่อนใช้' : undefined,
+    products: found.slice(0, 8).map(({ id, name, category, description }) => ({ id, name, category, description })),
+  };
 }
 
 export async function getAgentProfile(repo) {

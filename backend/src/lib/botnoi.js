@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { autoSummarizeAndPush, httpError, recordCall } from './pipeline.js';
+import { autoSummarizeAndPush, cleanEnquiry, httpError, recordCall } from './pipeline.js';
 
 const TURN = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+(?:\[turn=[^\]]+\]\s+)?(Bot|User):\s*/;
 
@@ -69,7 +69,7 @@ export async function ingestBotnoiCall(repo, line, config, body = {}) {
     throw httpError(400, 'ต้องระบุ conversation_id และ agent_id');
   }
 
-  const enquiry = parseAnalysis(body.analysis);
+  const enquiry = cleanEnquiry(parseAnalysis(body.analysis));
   if (typeof body.callerNumber !== 'string' || !body.callerNumber.trim()) {
     const fields = Object.keys(enquiry);
     return {

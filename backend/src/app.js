@@ -2,7 +2,9 @@ import express from 'express';
 import { loadConfig } from './lib/config.js';
 import { createLineClient, verifySignature } from './lib/line.js';
 import { createMemoryRepo, createSupabaseRepo } from './lib/repo.js';
-import { autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, saveSummaryAndPush, saveTranscript, submitCallRecord } from './lib/pipeline.js';
+import {
+  autoSummarizeAndPush, httpError, lookupCaller, pushToLine, recordCall, rememberPushedMessage, saveSummaryAndPush, saveTranscript, submitCallRecord,
+} from './lib/pipeline.js';
 import { MCP_TOOLS, handleMcpRequest } from './lib/mcp.js';
 import { ingestBotnoiCall } from './lib/botnoi.js';
 import { getLineChatGroup, isLineChatAdmin, listLineChat, receiveLineChat, sendLineChat } from './lib/line-chat.js';
@@ -172,8 +174,10 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
     if (!line.configured) throw httpError(400, 'ยังไม่ได้ใส่ Channel access token ของ LINE');
     const groupId = await repo.getSetting('line_group_id');
     if (!groupId) throw httpError(400, 'ยังไม่ได้เชิญบอทเข้ากลุ่ม LINE (ยังไม่มี Group ID)');
-    const result = await line.pushText(groupId, 'ทดสอบการเชื่อมต่อ LINE จากระบบน้องหินอ่อน สำเร็จเรียบร้อยครับ');
+    const text = 'ทดสอบการเชื่อมต่อ LINE จากระบบน้องหินอ่อน สำเร็จเรียบร้อยครับ';
+    const result = await line.pushText(groupId, text);
     if (!result.ok) throw httpError(502, result.error || 'ส่งข้อความทดสอบ LINE ไม่สำเร็จ');
+    await rememberPushedMessage(repo, groupId, text);
     res.json({ ok: true, groupId });
   });
 

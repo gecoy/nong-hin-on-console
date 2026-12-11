@@ -49,6 +49,9 @@ function detectTopic(text) {
   return { topic: 'สอบถามสินค้า', enLabel: 'Product inquiry' };
 }
 
+const PRICE_ASKED = /ราคา|เท่าไหร่|เท่าไร|price|how much/i;
+
+// สรุปแบบไม่ใช้ AI: ใช้ข้อมูลที่ลูกค้ายืนยัน (enquiry) เป็นหลัก ถ้าไม่มีจึงยกคำพูดลูกค้ามาไม่เกิน 4 ช่วง
 function buildFallbackSummary(transcript, customer, enquiry) {
   const customerLines = transcript
     .filter((t) => t && t.role !== 'bot' && typeof t.text === 'string' && t.text.trim())
@@ -59,48 +62,45 @@ function buildFallbackSummary(transcript, customer, enquiry) {
 
   const spokenDetails = customerLines.length > 0 ? customerLines : allLines;
   const { topic, enLabel } = detectTopic(spokenDetails.join(' '));
-  const keyPoints = spokenDetails.slice(0, 4);
-  const joinedPoints = keyPoints.join(' / ') || 'ไม่มีรายละเอียดเพิ่มเติมจากบทสนทนา';
+  const joinedPoints = spokenDetails.slice(0, 4).join(' / ') || 'ไม่มีรายละเอียดเพิ่มเติมจากบทสนทนา';
+  const askedPrice = customerLines.some((line) => PRICE_ASKED.test(line));
 
-  const callerLabel = customer?.name
-    ? `${customer.name}${customer.company ? ` (${customer.company})` : ''}`
-    : (customer?.company ? `ลูกค้าจาก ${customer.company}` : 'ลูกค้า');
-  const callerLabelEn = customer?.name
-    ? callerLabel
-    : (customer?.company ? `from ${customer.company}` : '');
+  const name = customer?.name || enquiry.name;
+  const company = customer?.company || enquiry.company;
+  const callerLabel = name ? `${name}${company ? ` (${company})` : ''}` : (company ? `ลูกค้าจาก ${company}` : 'ลูกค้า');
+  const callerLabelEn = name ? callerLabel : (company ? `Caller from ${company}` : 'Caller');
+
   const productDetails = [
     enquiry.stone_type,
     enquiry.size && `ขนาด ${enquiry.size}`,
     enquiry.quantity && `จำนวน ${enquiry.quantity}`,
-    enquiry.delivery_location && `จัดส่งที่ ${enquiry.delivery_location}`,
+    enquiry.delivery_location && `ส่งที่ ${enquiry.delivery_location}`,
   ].filter(Boolean).join(' ');
   const productDetailsEn = [
-    enquiry.stone_type,
+    enquiry.stone_type && `stone: ${enquiry.stone_type}`,
     enquiry.size && `size ${enquiry.size}`,
     enquiry.quantity && `quantity ${enquiry.quantity}`,
-    enquiry.delivery_location && `delivery to ${enquiry.delivery_location}`,
+    enquiry.delivery_location && `deliver to ${enquiry.delivery_location}`,
   ].filter(Boolean).join(', ');
-  const keyDetails = productDetails ? `${joinedPoints}\n${productDetails}` : joinedPoints;
 
   const summary = [
-    `หัวข้อ: ${topic}`,
-    `${callerLabel} ติดต่อเข้ามาเกี่ยวกับเรื่อง${topic}`,
-    `ใจความสำคัญ: ${keyDetails}`,
+    `${callerLabel} · ${topic}`,
+    productDetails ? `ต้องการ ${productDetails}` : `ลูกค้าแจ้งว่า: ${joinedPoints}`,
+    ...(askedPrice ? ['ลูกค้าถามราคา ให้ฝ่ายขายติดต่อกลับพร้อมใบเสนอราคา'] : []),
   ].join('\n');
 
   const summaryEn = [
-    `Topic: ${enLabel} (${topic})`,
-    `Caller${callerLabelEn ? ` ${callerLabelEn}` : ''} contacted regarding ${enLabel.toLowerCase()}.`,
-    `Caller excerpts (original language): ${joinedPoints}`,
-    ...(productDetailsEn ? [productDetailsEn] : []),
+    `${callerLabelEn} · ${enLabel}`,
+    productDetailsEn ? `Wants ${productDetailsEn}` : `Customer said (Thai): ${joinedPoints}`,
+    ...(askedPrice ? ['Asked for a price. Sales should call back with a quotation.'] : []),
   ].join('\n');
 
   return {
     topic,
     summary,
     summary_en: summaryEn,
-    caller_name: customer?.name || null,
-    caller_company: customer?.company || null,
+    caller_name: name || null,
+    caller_company: company || null,
   };
 }
 

@@ -1,16 +1,20 @@
+import { randomUUID } from 'node:crypto';
 import { normalizePhone } from './phone.js';
 import { buildSummaryText } from './message.js';
 import { summarizeTranscript } from './summarizer.js';
 
 const ENQUIRY_FIELDS = ['name', 'company', 'stone_type', 'size', 'quantity', 'delivery_location'];
+const COMPANY_PLACEHOLDER = /^(?:ใน)?(?:นาม)?\s*(?:บริษัท|บจก\.?|company|นิติบุคคล)$/i;
 
-function cleanEnquiry(input) {
+export function cleanEnquiry(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
   const enquiry = {};
   for (const field of ENQUIRY_FIELDS) {
     const value = input[field];
     if (typeof value === 'string' && value.trim()) enquiry[field] = value.trim();
   }
+  // ลูกค้าตอบแค่ "ในนามบริษัท" แต่ไม่บอกชื่อบริษัท ไม่นับเป็นชื่อบริษัท
+  if (enquiry.company && COMPANY_PLACEHOLDER.test(enquiry.company)) delete enquiry.company;
   return enquiry;
 }
 
@@ -111,9 +115,23 @@ export async function pushToLine(repo, line, id) {
 
   const text = buildSummaryText(call, { lang: prefs.lang || 'both', includePhone: prefs.includePhone !== false });
   const result = await line.pushText(groupId, text);
+  if (result.ok) await rememberPushedMessage(repo, groupId, text);
   return repo.updateCall(id, result.ok
     ? { stage: 'sent', line_error: null }
     : { stage: 'failed', line_error: result.error });
+}
+
+// เก็บข้อความที่ระบบส่งเข้ากลุ่ม ให้แชทกลุ่ม LINE ในหน้าตั้งค่าเห็นด้วย (ถ้าเป็นกลุ่มเดียวกัน)
+export async function rememberPushedMessage(repo, groupId, text) {
+  try {
+    if (!repo.rememberLineMessage || (await repo.getSetting('line_chat_group_id')) !== groupId) return;
+    await repo.rememberLineMessage({
+      id: `out:push:${randomUUID()}`, group_id: groupId, direction: 'outgoing',
+      body: text, occurred_at: new Date().toISOString(), delivered: true,
+    });
+  } catch (error) {
+    console.error('บันทึกข้อความ LINE ลงแชทกลุ่มไม่สำเร็จ', error);
+  }
 }
 
 async function mustExist(repo, id) {

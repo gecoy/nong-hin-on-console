@@ -44,11 +44,25 @@ export function DataProvider({ children }) {
     const channel = supabase
       .channel('calls-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'calls' }, (payload) => {
+        if (payload.eventType === 'DELETE') {
+          setCalls((prev) => prev.filter((x) => x.id !== payload.old.id));
+          return;
+        }
+        // ข้อมูลก้อนใหญ่ (เช่น บทสนทนา) ที่ไม่เปลี่ยน Postgres ไม่ส่งมากับการอัปเดต
+        // จึงรวมกับข้อมูลเดิม และถ้ายังไม่มีบทสนทนาให้โหลดแถวนั้นใหม่
+        const incoming = Object.fromEntries(Object.entries(payload.new).filter(([, value]) => value !== undefined));
         setCalls((prev) => {
-          if (payload.eventType === 'DELETE') return prev.filter((x) => x.id !== payload.old.id);
-          const rest = prev.filter((x) => x.id !== payload.new.id);
-          return [payload.new, ...rest].sort((a, b) => b.started_at.localeCompare(a.started_at));
+          const old = prev.find((x) => x.id === incoming.id);
+          const merged = { ...old, ...incoming };
+          if (!Array.isArray(incoming.transcript) && Array.isArray(old?.transcript)) merged.transcript = old.transcript;
+          const rest = prev.filter((x) => x.id !== incoming.id);
+          return [merged, ...rest].sort((a, b) => b.started_at.localeCompare(a.started_at));
         });
+        if (incoming.stage !== 'received' && !(incoming.transcript?.length)) {
+          supabase.from('calls').select('*').eq('id', incoming.id).maybeSingle().then(({ data }) => {
+            if (data) setCalls((prev) => prev.map((x) => (x.id === data.id ? data : x)));
+          });
+        }
       })
       .subscribe();
     return () => {
