@@ -11,7 +11,7 @@ import { bangkokDay } from '@/lib/format.js';
 const PRODUCTS_KEY = 'nong-hinon-demo-products';
 const CATEGORIES_KEY = 'nong-hinon-demo-product-categories';
 const DEFAULT_PRODUCT = { name: '', category: '', description: '', questionText: '' };
-const STATUS_FILTERS = [['', 'ทั้งหมด'], ['enabled', 'มีขาย'], ['disabled', 'งดขาย']];
+const STATUS_FILTERS = [['', 'ทั้งหมด'], ['enabled', 'เปิดขาย'], ['disabled', 'งดขาย']];
 const normalize = (value) => value.trim().normalize('NFC').toLocaleLowerCase('th');
 const sortThai = (a, b) => a.localeCompare(b, 'th');
 const OVERVIEW = '__overview__';
@@ -87,7 +87,7 @@ export default function ProductsPage() {
   function openCategory(name = null) {
     setNotice('');
     setError('');
-    setDraft(name ? { kind: 'category', from: name, name } : { kind: 'category', name: '' });
+    setDraft(name ? { kind: 'category', from: name, name, back: true } : { kind: 'category', name: '', back: draft?.kind === 'manage' });
   }
 
   function open(item = null) {
@@ -127,7 +127,7 @@ export default function ProductsPage() {
     try {
       const next = isDemoMode ? { ...item, enabled } : await staffRequest(`/api/products/${item.id}`, { method: 'PATCH', body: { enabled } });
       replaceProduct(next);
-      setNotice(enabled ? `${item.name} กลับมามีขายแล้ว บอทแนะนำได้` : `${item.name} งดขายแล้ว บอทจะไม่แนะนำ`);
+      setNotice(enabled ? `เปิดขาย ${item.name} แล้ว บอทแนะนำได้` : `งดขาย ${item.name} แล้ว บอทจะไม่แนะนำ`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -190,11 +190,12 @@ export default function ProductsPage() {
     setPending('form');
     setError('');
     try {
-      const name = draft.name.trim();
+      const name = (draft.name || '').trim();
       if (!name) throw new Error(draft.kind === 'category' ? 'กรุณากรอกชื่อหมวดหมู่' : 'กรุณากรอกชื่อสินค้า');
       if (draft.kind === 'category') await saveCategory(name);
       else await saveProduct(name);
-      close();
+      if (draft.back) setDraft({ kind: 'manage' });
+      else close();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -215,13 +216,13 @@ export default function ProductsPage() {
           <p className="muted">สินค้าที่น้องหินอ่อนใช้แนะนำลูกค้า สินค้าที่งดขาย บอทจะไม่แนะนำ</p>
         </div>
         <div className="catalog-actions">
-          {inOverview && <button className="btn btn-outline" type="button" disabled={!products || Boolean(pending)} onClick={() => openCategory()}>+ หมวดหมู่</button>}
+          <button className="btn btn-outline" type="button" disabled={!products || Boolean(pending)} onClick={() => { setNotice(''); setError(''); setDraft({ kind: 'manage' }); }}>จัดการหมวดหมู่</button>
           <button className="btn btn-dark" type="button" disabled={!products || Boolean(pending)} onClick={() => open()}>+ เพิ่มสินค้า</button>
         </div>
       </header>
 
       <nav className="catalog-tabs" role="tablist" aria-label="หมวดหมู่สินค้า">
-        <button type="button" role="tab" aria-selected={inOverview} className={'catalog-tab' + (inOverview ? ' active' : '')} onClick={() => switchTab(OVERVIEW)}>ภาพรวม</button>
+        <button type="button" role="tab" aria-selected={inOverview} className={'catalog-tab' + (inOverview ? ' active' : '')} onClick={() => switchTab(OVERVIEW)}>ทั้งหมด<span className="catalog-tab-count">{products?.length ?? 0}</span></button>
         {categories.map((name) => {
           const active = normalize(tab) === normalize(name);
           return (
@@ -237,68 +238,22 @@ export default function ProductsPage() {
 
       {products && (
         <>
-          <h2 className="catalog-heading">{inOverview ? 'สินค้าทั้งหมด' : activeCategory}</h2>
           <div className="catalog-stats">
             <div className="card catalog-stat"><span>สินค้า</span><strong>{scope.length}</strong><small>{inOverview ? `ใน ${categories.length} หมวดหมู่` : 'ในหมวดนี้'}</small></div>
-            <div className="card catalog-stat"><span>มีขาย</span><strong>{statusCount('enabled')}</strong><small>{scope.length ? `${Math.round((statusCount('enabled') / scope.length) * 100)}% บอทแนะนำได้` : 'ยังไม่มีสินค้า'}</small></div>
+            <div className="card catalog-stat"><span>เปิดขาย</span><strong>{statusCount('enabled')}</strong><small>{scope.length ? `${Math.round((statusCount('enabled') / scope.length) * 100)}% บอทแนะนำได้` : 'ยังไม่มีสินค้า'}</small></div>
             <div className="card catalog-stat"><span>งดขาย</span><strong>{statusCount('disabled')}</strong><small>บอทจะไม่แนะนำ</small></div>
             <div className="card catalog-stat"><span>ลูกค้าถามถึง เดือนนี้</span><strong>{inOverview ? askedTotal : askedInCategory(activeCategory)}</strong><small>นับจากชนิดหินที่ลูกค้าแจ้งในสาย</small></div>
           </div>
         </>
       )}
 
-      {products && inOverview && (
-        <label className="search catalog-search catalog-overview-search">
-          <SearchIcon />
-          <input type="search" aria-label="ค้นหาสินค้าทุกหมวด" placeholder="ค้นหาสินค้าทุกหมวด" value={query} onChange={(e) => setQuery(e.target.value)} />
-        </label>
-      )}
-
-      {products && inOverview && !query && (
-        <section className="card catalog-card" aria-labelledby="by-category">
-          <div className="catalog-card-head"><h3 id="by-category">ตามหมวดหมู่</h3></div>
-          {categories.length ? (
-            <div className="scroll-x">
-              <table className="table category-table">
-                <thead><tr><th scope="col">หมวดหมู่</th><th scope="col">สินค้า</th><th scope="col">มีขาย</th><th scope="col" className="col-rate">สัดส่วนที่มีขาย</th><th scope="col">ลูกค้าถามถึง</th><th scope="col"><span className="sr-only">จัดการ</span></th></tr></thead>
-                <tbody>{categories.map((name) => {
-                  const items = inCategory(name);
-                  const on = items.filter((item) => item.enabled).length;
-                  const rate = items.length ? Math.round((on / items.length) * 100) : 0;
-                  return (
-                    <tr key={name}>
-                      <th scope="row"><button type="button" className="category-link" onClick={() => switchTab(name)}>{name}</button></th>
-                      <td>{items.length}</td>
-                      <td>{on}</td>
-                      <td className="col-rate"><span className="rate"><span className="rate-bar"><span style={{ width: `${rate}%` }} /></span>{items.length ? `${rate}%` : '–'}</span></td>
-                      <td>{askedInCategory(name)} สาย</td>
-                      <td className="category-actions">
-                        <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(pending)} onClick={() => openCategory(name)}>เปลี่ยนชื่อ</button>
-                        <button type="button" className="btn btn-outline btn-sm btn-danger-soft" disabled={Boolean(pending) || items.length > 0}
-                          title={items.length ? 'ย้ายสินค้าออกจากหมวดนี้ก่อน จึงจะลบได้' : undefined} onClick={() => removeCategory(name)}>ลบ</button>
-                      </td>
-                    </tr>
-                  );
-                })}</tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="catalog-empty">
-              <p>ยังไม่มีหมวดหมู่</p>
-              <button type="button" className="btn btn-dark btn-sm" onClick={() => openCategory()}>+ เพิ่มหมวดหมู่แรก</button>
-            </div>
-          )}
-          <p className="hint category-hint">กดชื่อหมวดเพื่อดูสินค้าในหมวด · ลบได้เฉพาะหมวดที่ไม่มีสินค้า · เปลี่ยนชื่อแล้วสินค้าย้ายตามให้อัตโนมัติ</p>
-        </section>
-      )}
-
-      {products && (!inOverview || query) && (
+      {products && (
         <section className="card catalog-card" aria-label="รายการสินค้า">
           <div className="catalog-toolbar">
-            {!inOverview && <label className="search catalog-search">
+            <label className="search catalog-search">
               <SearchIcon />
-              <input type="search" aria-label="ค้นหาสินค้า" placeholder="ค้นหาชื่อหรือรายละเอียดสินค้า" value={query} onChange={(e) => setQuery(e.target.value)} />
-            </label>}
+              <input type="search" aria-label="ค้นหาสินค้า" placeholder={inOverview ? 'ค้นหาสินค้าทุกหมวด' : `ค้นหาใน${activeCategory}`} value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
             <div className="pills" role="group" aria-label="กรองตามสถานะ">
               {STATUS_FILTERS.map(([key, label]) => (
                 <button key={key || 'all'} type="button" className={'pill' + (status === key ? ' active' : '')} aria-pressed={status === key} onClick={() => setStatus(key)}>
@@ -314,7 +269,7 @@ export default function ProductsPage() {
                 const asked = askedFor(item);
                 return (
                   <li key={item.id} className={'product-item' + (item.enabled ? '' : ' off')}>
-                    <div className="product-main">
+                    <button type="button" className="product-main" onClick={() => open(item)} disabled={Boolean(pending)} aria-label={`แก้ไข ${item.name}`}>
                       <div className="product-title">
                         <strong>{item.name}</strong>
                         {inOverview && <span className="chip">{item.category}</span>}
@@ -325,16 +280,15 @@ export default function ProductsPage() {
                         <span className={questions ? 'has' : ''}>{questions ? `บอทถามต่อ ${questions} ข้อ` : 'ยังไม่มีคำถามต่อ'}</span>
                         <span>ลูกค้าถามถึง {asked} สายเดือนนี้</span>
                       </span>
-                    </div>
+                    </button>
                     <label className="product-toggle">
                       <span className="switch">
                         <input type="checkbox" role="switch" checked={item.enabled} disabled={Boolean(pending)}
-                          aria-label={`มีขาย ${item.name}`} onChange={(e) => toggle(item, e.target.checked)} />
+                          aria-label={`เปิดขาย ${item.name}`} onChange={(e) => toggle(item, e.target.checked)} />
                         <span aria-hidden="true" />
                       </span>
-                      <span className="product-toggle-text">{pending === item.id ? 'กำลังบันทึก…' : item.enabled ? 'มีขาย' : 'งดขาย'}</span>
+                      <span className="product-toggle-text">{pending === item.id ? 'กำลังบันทึก…' : item.enabled ? 'เปิดขาย' : 'งดขาย'}</span>
                     </label>
-                    <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(pending)} aria-label={`แก้ไข ${item.name}`} onClick={() => open(item)}>แก้ไข</button>
                   </li>
                 );
               })}
@@ -358,7 +312,56 @@ export default function ProductsPage() {
         </section>
       )}
 
-      {draft && (
+      {draft?.kind === 'manage' && (
+        <div className={`modal-backdrop${closing ? ' closing' : ''}`} onClick={() => !pending && close()}>
+          <section className="modal card manage-modal" role="dialog" aria-modal="true" aria-labelledby="manage-title" onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => { if (e.key === 'Escape' && !pending) close(); }}>
+            <div className="product-modal-head">
+              <h2 id="manage-title">จัดการหมวดหมู่</h2>
+              <button type="button" className="icon-btn" aria-label="ปิด" onClick={close}><XIcon /></button>
+            </div>
+            {error && <p className="form-error" role="alert">{error}</p>}
+          {categories.length ? (
+              <div className="scroll-x">
+                <table className="table category-table">
+                  <thead><tr><th scope="col">หมวดหมู่</th><th scope="col">สินค้า</th><th scope="col">เปิดขาย</th><th scope="col" className="col-rate">สัดส่วนเปิดขาย</th><th scope="col">ลูกค้าถามถึง</th><th scope="col"><span className="sr-only">จัดการ</span></th></tr></thead>
+                  <tbody>{categories.map((name) => {
+                    const items = inCategory(name);
+                    const on = items.filter((item) => item.enabled).length;
+                    const rate = items.length ? Math.round((on / items.length) * 100) : 0;
+                    return (
+                      <tr key={name}>
+                        <th scope="row"><button type="button" className="category-link" onClick={() => { switchTab(name); close(); }}>{name}</button></th>
+                        <td>{items.length}</td>
+                        <td>{on}</td>
+                        <td className="col-rate"><span className="rate"><span className="rate-bar"><span style={{ width: `${rate}%` }} /></span>{items.length ? `${rate}%` : '–'}</span></td>
+                        <td>{askedInCategory(name)} สาย</td>
+                        <td className="category-actions">
+                          <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(pending)} onClick={() => openCategory(name)}>เปลี่ยนชื่อ</button>
+                          <button type="button" className="btn btn-outline btn-sm btn-danger-soft" disabled={Boolean(pending) || items.length > 0}
+                            title={items.length ? 'ย้ายสินค้าออกจากหมวดนี้ก่อน จึงจะลบได้' : undefined} onClick={() => removeCategory(name)}>ลบ</button>
+                        </td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="catalog-empty">
+                <p>ยังไม่มีหมวดหมู่</p>
+                <button type="button" className="btn btn-dark btn-sm" onClick={() => openCategory()}>+ เพิ่มหมวดหมู่แรก</button>
+              </div>
+            )}
+            <p className="hint">ลบได้เฉพาะหมวดที่ไม่มีสินค้า · เปลี่ยนชื่อแล้วสินค้าในหมวดย้ายตามให้อัตโนมัติ</p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-outline" onClick={close}>ปิด</button>
+              <button type="button" className="btn btn-dark" disabled={Boolean(pending)} onClick={() => openCategory()}>+ เพิ่มหมวดหมู่</button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {draft && draft.kind !== 'manage' && (
         <div className={`modal-backdrop${closing ? ' closing' : ''}`} onClick={() => !pending && close()}>
           <form className="modal card product-modal" role="dialog" aria-modal="true" aria-labelledby="product-form-title"
             onSubmit={save} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape' && !pending) close(); }}>
@@ -395,7 +398,7 @@ export default function ProductsPage() {
             )}
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="modal-actions">
-              <button type="button" className="btn btn-outline" disabled={Boolean(pending)} onClick={close}>ยกเลิก</button>
+              <button type="button" className="btn btn-outline" disabled={Boolean(pending)} onClick={() => (draft.back ? setDraft({ kind: 'manage' }) : close())}>ยกเลิก</button>
               <button className="btn btn-dark" disabled={Boolean(pending) || closing} type="submit">{pending ? 'กำลังบันทึก…' : 'บันทึก'}</button>
             </div>
           </form>

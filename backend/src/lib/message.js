@@ -25,14 +25,39 @@ export function truncate(text, limit = LINE_TEXT_LIMIT) {
   return cut + '…';
 }
 
+// รายละเอียดที่ลูกค้ายืนยัน แยกเป็นบรรทัด ฝ่ายขายอ่านแล้วทำใบเสนอราคาได้ทันที
+const DETAIL_FIELDS = [
+  ['name', 'ชื่อ', 'Name'],
+  ['company', 'บริษัท', 'Company'],
+  ['stone_type', 'ชนิดหิน', 'Stone'],
+  ['size', 'ขนาด', 'Size'],
+  ['quantity', 'จำนวน', 'Quantity'],
+  ['delivery_location', 'ส่งที่', 'Deliver to'],
+];
+
+function details(call, lang) {
+  const enquiry = call.enquiry || {};
+  return DETAIL_FIELDS
+    .filter(([key]) => typeof enquiry[key] === 'string' && enquiry[key].trim())
+    .map(([key, th, en]) => `${lang === 'th' ? th : lang === 'en' ? en : `${th} (${en})`}: ${enquiry[key].trim()}`)
+    .join('\n');
+}
+
 // สร้างข้อความสรุปที่จะส่งเข้า LINE ตามภาษาที่ตั้งไว้: 'th' | 'en' | 'both'
-// สรุปเป็นข้อความอิสระ ไม่ใช้ template ช่องตายตัว
-export function buildSummaryText(call, { lang = 'both', includePhone = true } = {}) {
-  const th = call.summary ? `${header(call, 'th', includePhone)}\n${call.summary}` : '';
-  const en = call.summary_en ? `${header(call, 'en', includePhone)}\n${call.summary_en}` : '';
+// includeDetails: ใส่รายละเอียดเป็นข้อ ๆ (ชื่อ ชนิดหิน ขนาด จำนวน ที่ส่ง) ไว้ใต้หัวข้อความ
+export function buildSummaryText(call, { lang = 'both', includePhone = true, includeDetails = true } = {}) {
+  const block = (blockLang, summary, detailLang) => {
+    if (!summary) return '';
+    const list = includeDetails && detailLang ? details(call, detailLang) : '';
+    return [header(call, blockLang, includePhone), list, summary].filter(Boolean).join('\n');
+  };
   let text;
-  if (lang === 'th') text = th || en;
-  else if (lang === 'en') text = en || th;
-  else text = [th, en].filter(Boolean).join('\n\n');
+  if (lang === 'th') text = block('th', call.summary, 'th') || block('en', call.summary_en, 'en');
+  else if (lang === 'en') text = block('en', call.summary_en, 'en') || block('th', call.summary, 'th');
+  else {
+    // 2 ภาษา: รายละเอียดใส่ครั้งเดียวใต้หัวภาษาไทย ป้ายมีภาษาอังกฤษกำกับ
+    const th = block('th', call.summary, 'both');
+    text = [th, block('en', call.summary_en, th ? null : 'en')].filter(Boolean).join('\n\n');
+  }
   return truncate(text);
 }

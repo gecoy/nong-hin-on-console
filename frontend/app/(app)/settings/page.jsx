@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
-import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, PhoneIcon, SendIcon } from '@/components/Icons.jsx';
+import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, SendIcon } from '@/components/Icons.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import BusinessHoursCard from '@/components/BusinessHoursCard.jsx';
 import { DAY_KEYS, LINE_TEXT_LIMIT } from '@/lib/format.js';
@@ -11,17 +11,30 @@ import { staffRequest } from '@/lib/staff.js';
 
 const STORAGE_KEY = 'nong-hinon-settings';
 const STATUS_CACHE = 'nong-hinon-line-status';
-const DEFAULT_PREFS = { lang: 'both', includePhone: true };
+const DEFAULT_PREFS = { lang: 'both', includePhone: true, includeDetails: true };
 const SAMPLE_PHONE = '081-111-4521';
-const SAMPLE = {
-  th: 'สายเข้า 14:32 · ลูกค้าใหม่ · 081-111-4521\nสนใจแกรนิตดำ ขนาด 60 × 60 ซม. จำนวน 20 แผ่น จัดส่งที่บางนา ขอให้ฝ่ายขายติดต่อกลับพร้อมใบเสนอราคา',
-  en: 'Call 14:32 · New customer · 081-111-4521\nAsked about 20 black granite tiles, 60 × 60 cm, delivered to Bang Na. Sales should follow up with a quotation.',
+// ตัวอย่างข้อความ LINE แบบเดียวกับ backend/src/lib/message.js
+const SAMPLE_DETAILS = [
+  ['ชื่อ', 'Name', 'สมชาย'], ['บริษัท', 'Company', 'หินดีก่อสร้าง'], ['ชนิดหิน', 'Stone', 'แกรนิตดำ'],
+  ['ขนาด', 'Size', '60 × 60 ซม.'], ['จำนวน', 'Quantity', '20 แผ่น'], ['ส่งที่', 'Deliver to', 'บางนา'],
+];
+const SAMPLE_SUMMARY = {
+  th: 'คุณสมชายสนใจแกรนิตดำสำหรับพื้นโชว์รูม ถามราคา ให้ฝ่ายขายติดต่อกลับพร้อมใบเสนอราคา',
+  en: 'Khun Somchai wants black granite for a showroom floor and asked for a price. Sales should call back with a quotation.',
 };
+function samplePreview({ lang, includePhone, includeDetails }) {
+  const phone = includePhone ? ` · ${SAMPLE_PHONE}` : '';
+  const head = { th: `สายเข้า 14:32 · ลูกค้าใหม่${phone} · สมชาย · สอบถามสินค้า`, en: `Call 14:32 · New customer${phone} · สมชาย` };
+  const details = (mode) => SAMPLE_DETAILS.map(([th, en, value]) => `${mode === 'th' ? th : mode === 'en' ? en : `${th} (${en})`}: ${value}`).join('\n');
+  const block = (l, mode) => [head[l], includeDetails && mode ? details(mode) : '', SAMPLE_SUMMARY[l]].filter(Boolean).join('\n');
+  if (lang === 'th') return [block('th', 'th')];
+  if (lang === 'en') return [block('en', 'en')];
+  return [block('th', 'both'), block('en', null)];
+}
 const SECTIONS = [
   { id: 'line', title: 'LINE Official Account', detail: 'สถานะการเชื่อมต่อ ส่งข้อความทดสอบ และแชทกลุ่ม', Icon: ChatIcon },
   { id: 'summary', title: 'รูปแบบสรุปการโทร', detail: 'เลือกภาษาและข้อมูลที่แสดงในข้อความสรุป', Icon: GlobeIcon },
   { id: 'hours', title: 'เวลาทำการและการแจ้งเตือน', detail: 'กำหนดเวลารายวันและระดับนาทีคงเหลือที่ให้เตือน', Icon: ClockIcon },
-  { id: 'forwarding', title: 'โอนสายจากเบอร์เดิม', detail: 'ดูขั้นตอนที่ทีมงานช่วยตั้งค่าและทดสอบ', Icon: PhoneIcon },
 ];
 
 function demoPrefs() {
@@ -30,6 +43,7 @@ function demoPrefs() {
     return {
       lang: ['both', 'th', 'en'].includes(saved?.summaryLang) ? saved.summaryLang : DEFAULT_PREFS.lang,
       includePhone: saved?.includePhone !== false,
+      includeDetails: saved?.includeDetails !== false,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -107,15 +121,14 @@ export default function SettingsPage() {
     return () => controller.abort();
   }, [demo, refresh]);
 
-  const dirty = form.lang !== saved.lang || form.includePhone !== saved.includePhone;
+  const dirty = form.lang !== saved.lang || form.includePhone !== saved.includePhone || form.includeDetails !== saved.includeDetails;
   const checking = Boolean(BACKEND_URL && !demo && !lineStatus && !statusError);
   const updating = Boolean(BACKEND_URL && !demo && !fresh && !statusError);
   const lineReady = Boolean(lineStatus?.tokenSet && lineStatus?.groupConnected);
   const quota = lineStatus?.quota;
   const quotaKnown = quota?.ok && typeof quota.used === 'number';
   const quotaPercent = quotaKnown && quota.limit ? Math.min(100, (quota.used / quota.limit) * 100) : 0;
-  const preview = (form.lang === 'both' ? [SAMPLE.th, SAMPLE.en] : [SAMPLE[form.lang]])
-    .map((text) => form.includePhone ? text : text.replace(` · ${SAMPLE_PHONE}`, ''));
+  const preview = samplePreview(form);
 
   async function save() {
     setNotice(null);
@@ -123,7 +136,7 @@ export default function SettingsPage() {
     try {
       if (demo) {
         const previous = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...previous, summaryLang: form.lang, includePhone: form.includePhone }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...previous, summaryLang: form.lang, includePhone: form.includePhone, includeDetails: form.includeDetails }));
         setSaved(form);
         setNotice({ ok: true, text: 'บันทึกการตั้งค่าเดโมในเครื่องแล้ว' });
       } else {
@@ -163,11 +176,10 @@ export default function SettingsPage() {
   const firstOpen = openDays.length ? workspace.schedule[openDays[0]] : null;
   const tileStatus = {
     line: demo ? ['โหมดเดโม', ''] : lineReady ? ['เชื่อมแล้ว', 'ok'] : lineStatus ? ['ยังไม่พร้อม', 'wait'] : null,
-    summary: [{ both: 'ไทยและอังกฤษ', th: 'ภาษาไทย', en: 'ภาษาอังกฤษ' }[saved.lang] + (saved.includePhone ? ' · มีเบอร์โทร' : ''), ''],
+    summary: [{ both: 'ไทยและอังกฤษ', th: 'ภาษาไทย', en: 'ภาษาอังกฤษ' }[saved.lang] + (saved.includePhone ? ' · มีเบอร์โทร' : '') + (saved.includeDetails !== false ? ' · แยกข้อ' : ''), ''],
     hours: workspace ? [openDays.length
       ? `เปิด ${openDays.length} วัน · ${firstOpen.open}–${firstOpen.close} · เตือนเมื่อเหลือ ${workspace.lowMinutes} นาที`
       : 'ยังไม่ได้ตั้งเวลาทำการ', ''] : null,
-    forwarding: ['ทีมงานช่วยตั้งค่าให้', ''],
   };
 
   return (
@@ -193,7 +205,7 @@ export default function SettingsPage() {
       )}
 
       {!section && (
-        <div className="settings-grid" aria-label="หมวดตั้งค่า">
+        <div className="settings-grid settings-tiles" aria-label="หมวดตั้งค่า">
           {SECTIONS.map(({ id, title, detail, Icon }) => (
             <button key={id} id={`settings-tile-${id}`} type="button" className="card settings-tile" onClick={() => {
               setNotice(null);
@@ -293,6 +305,14 @@ export default function SettingsPage() {
             </span>
           </label>
 
+          <label className="switch-row">
+            <span>แยกรายละเอียดเป็นข้อ ๆ<small className="muted switch-note">ชื่อ ชนิดหิน ขนาด จำนวน ที่ส่ง อ่านง่ายขึ้น</small></span>
+            <span className="switch">
+              <input type="checkbox" checked={form.includeDetails !== false} disabled={checking || saving} onChange={(event) => setForm({ ...form, includeDetails: event.target.checked })} />
+              <span />
+            </span>
+          </label>
+
           <div className="actions">
             <button type="button" className="btn btn-gold" onClick={save} disabled={!dirty || saving || (!demo && !lineStatus)}>
               {saving ? 'กำลังบันทึก…' : 'บันทึกรูปแบบสรุป'}
@@ -304,8 +324,16 @@ export default function SettingsPage() {
             <span className="section-label">ตัวอย่างข้อความใน LINE</span>
             <span className="hint">{preview.join('\n\n').length.toLocaleString()} / {LINE_TEXT_LIMIT.toLocaleString()} ตัวอักษร</span>
           </div>
-          <div className="line-preview">
-            {preview.map((text) => <div key={text} className="line-bubble">{text}</div>)}
+          <div className="line-window" aria-label="ตัวอย่างข้อความในกลุ่ม LINE">
+            <div className="line-window-bar"><span className="line-window-dot" aria-hidden="true" />กลุ่ม LINE ฝ่ายขาย</div>
+            <div className="line-preview line-window-body">
+              {preview.map((text) => (
+                <div key={text} className="line-msg">
+                  <span className="line-msg-who">น้องหินอ่อน</span>
+                  <div className="line-bubble">{text}</div>
+                </div>
+              ))}
+            </div>
           </div>
           </div>
           </div>
@@ -314,15 +342,6 @@ export default function SettingsPage() {
 
 
 
-      {section === 'forwarding' && (
-        <section className="card settings-note" aria-label="วิธีตั้งค่าโอนสาย">
-          <span className="settings-icon"><PhoneIcon width={20} height={20} /></span>
-          <div>
-            <h2>ตั้งค่ากับทีมงาน</h2>
-            <p>ทีมงานจะช่วยยืนยันเบอร์ปลายทาง ตั้งค่าโอนสาย และโทรทดสอบร่วมกับคุณ</p>
-          </div>
-        </section>
-      )}
     </main>
   );
 }

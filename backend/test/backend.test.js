@@ -672,14 +672,14 @@ test('GET /api/line/status คืนรูปแบบสรุปล่าส�
   const { server, req } = await startApp();
   try {
     const initial = await req('GET', '/api/line/status');
-    assert.deepEqual((await initial.json()).summaryPrefs, { lang: 'both', includePhone: true });
-    const saved = await req('PUT', '/api/settings/summary', { lang: 'th', includePhone: false });
+    assert.deepEqual((await initial.json()).summaryPrefs, { lang: 'both', includePhone: true, includeDetails: true });
+    const saved = await req('PUT', '/api/settings/summary', { lang: 'th', includePhone: false, includeDetails: true });
     assert.equal(saved.status, 200);
     const reloaded = await req('GET', '/api/line/status');
     const status = await reloaded.json();
     assert.equal(status.tokenSet, true);
     assert.equal(status.groupConnected, true);
-    assert.deepEqual(status.summaryPrefs, { lang: 'th', includePhone: false });
+    assert.deepEqual(status.summaryPrefs, { lang: 'th', includePhone: false, includeDetails: true });
   } finally { server.close(); }
 });
 
@@ -833,4 +833,18 @@ test('หมวดหมู่เปลี่ยนชื่อแล้วส�
     assert.equal((await req('DELETE', `/api/product-categories?name=${encodeURIComponent('หินว่าง')}`)).status, 200);
     assert.ok(!(await (await req('GET', '/api/product-categories')).json()).includes('หินว่าง'));
   } finally { server.close(); }
+});
+
+test('ข้อความ LINE แยกรายละเอียดเป็นบรรทัด และปิดได้', () => {
+  const call = {
+    started_at: '2026-12-11T05:50:00Z', customer_type: 'existing', caller_phone: '+66625200791',
+    summary: 'คุณทีมสนใจแกรนิต', summary_en: 'Khun Team asked about granite',
+    enquiry: { name: 'ทีม', stone_type: 'แกรนิต White Pearl', size: '60 × 60 ซม.', quantity: '50 แผ่น', delivery_location: 'พิษณุโลก' },
+  };
+  const th = buildSummaryText(call, { lang: 'th' });
+  assert.match(th, /\nชื่อ: ทีม\nชนิดหิน: แกรนิต White Pearl\nขนาด: 60 × 60 ซม\.\nจำนวน: 50 แผ่น\nส่งที่: พิษณุโลก\nคุณทีมสนใจแกรนิต/);
+  assert.match(buildSummaryText(call, { lang: 'en' }), /\nStone: แกรนิต White Pearl\n/);
+  const both = buildSummaryText(call, { lang: 'both' });
+  assert.equal(both.match(/ชนิดหิน \(Stone\)/g).length, 1);
+  assert.doesNotMatch(buildSummaryText(call, { lang: 'th', includeDetails: false }), /ชนิดหิน:/);
 });

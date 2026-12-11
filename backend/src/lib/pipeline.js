@@ -121,7 +121,9 @@ export async function pushToLine(repo, line, id) {
     });
   }
 
-  const text = buildSummaryText(call, { lang: prefs.lang || 'both', includePhone: prefs.includePhone !== false });
+  const text = buildSummaryText(call, {
+    lang: prefs.lang || 'both', includePhone: prefs.includePhone !== false, includeDetails: prefs.includeDetails !== false,
+  });
   const result = await line.pushText(groupId, text);
   if (result.ok) await rememberPushedMessage(repo, groupId, text);
   return repo.updateCall(id, result.ok

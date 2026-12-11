@@ -161,7 +161,7 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
       tokenSet: line.configured,
       groupConnected: Boolean(groupId),
       quota,
-      summaryPrefs: { lang: prefs?.lang || 'both', includePhone: prefs?.includePhone !== false },
+      summaryPrefs: { lang: prefs?.lang || 'both', includePhone: prefs?.includePhone !== false, includeDetails: prefs?.includeDetails !== false },
       ...(canChat ? { chatGroup } : {}),
     });
   });
@@ -190,7 +190,7 @@ export function createApp({ config = loadConfig(), repo, line } = {}) {
   // ภาษาของสรุป และการใส่เบอร์โทรในสรุป
   app.put('/api/settings/summary', requireStaff, async (req, res) => {
     const lang = ['th', 'en', 'both'].includes(req.body?.lang) ? req.body.lang : 'both';
-    const prefs = { lang, includePhone: req.body?.includePhone !== false };
+    const prefs = { lang, includePhone: req.body?.includePhone !== false, includeDetails: req.body?.includeDetails !== false };
     await repo.setSetting('summary_prefs', prefs);
     res.json(prefs);
   });

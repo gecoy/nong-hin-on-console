@@ -382,103 +382,94 @@ function CallDetail({ call, customer, onRetry, onClose }) {
     }
   }
 
+  const stagger = (i) => ({ '--i': i });
+
   return (
     <div className={'modal-backdrop' + (closing ? ' closing' : '')} onClick={close}>
-    <section className="modal card detail detail-modal" role="dialog" aria-modal="true" aria-label="รายละเอียดสาย" onClick={(e) => e.stopPropagation()}>
-      <button type="button" className="icon-btn detail-close" aria-label="ปิดรายละเอียดสาย" onClick={close}><XIcon /></button>
-      <div className="detail-hero">
+    <section className="modal card detail detail-modal" role="dialog" aria-modal="true" aria-labelledby="call-detail-title" onClick={(e) => e.stopPropagation()}>
+      <header className="detail-hero">
         <Veins color="#9C9384" opacity={0.35} />
         <div className="detail-title">
-          <span className="eyebrow">รายละเอียดสาย</span>
-          <h2>{callerName(call, customer)}</h2>
+          <div className="detail-title-row">
+            <h2 id="call-detail-title">{callerName(call, customer)}</h2>
+            <CustomerTag type={call.customer_type} />
+            {call.topic && <span className="chip">{call.topic}</span>}
+          </div>
           <div className="detail-meta">
             {callerCompany(call, customer) && <span>{callerCompany(call, customer)}</span>}
             <span><PhoneIcon width={14} height={14} />{formatPhone(call.caller_phone)}</span>
             <span><ClockIcon width={14} height={14} />{isToday(call.started_at) ? '' : `${formatDate(call.started_at)} · `}{formatTime(call.started_at)} น. · {formatDuration(durationSec(call))}</span>
           </div>
         </div>
-        <CustomerTag type={call.customer_type} />
-      </div>
+        <button type="button" className="icon-btn detail-close" aria-label="ปิดรายละเอียดสาย" onClick={close}><XIcon /></button>
+      </header>
 
-      <div className="detail-body">
-        <StageTracker stage={call.stage} />
+      <div className="detail-columns">
+        <div className="detail-info">
+          <div className="detail-block" style={stagger(0)}><StageTracker stage={call.stage} /></div>
 
-        {call.stage === 'failed' && (
-          <div className="fail-box" role="status">
-            <AlertIcon />
-            <div>
-              <strong>ส่งสรุปเข้า LINE ไม่สำเร็จ</strong>
-              <p>{call.line_error}</p>
-              <p className="muted small">น้องหินอ่อนรับสาย ถอดความ และสรุปเรียบร้อยแล้ว ปัญหาอยู่ที่บัญชี LINE ของลูกค้า</p>
+          {call.stage === 'failed' && (
+            <div className="fail-box detail-block" role="status" style={stagger(1)}>
+              <AlertIcon />
+              <div>
+                <strong>ส่งสรุปเข้า LINE ไม่สำเร็จ</strong>
+                <p>{call.line_error}</p>
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={onRetry}><RefreshIcon />ส่งใหม่</button>
             </div>
-            <button type="button" className="btn btn-outline" onClick={onRetry}><RefreshIcon />ส่งใหม่</button>
-          </div>
-        )}
+          )}
 
-        <div className="block">
-          <div className="block-head">
-            <span className="section-label">สรุปจากน้องหินอ่อน</span>
-            {call.topic && <span className="chip">{call.topic}</span>}
-          </div>
+          {tags.length > 0 && (
+            <section className="detail-block" style={stagger(2)} aria-labelledby="enquiry-title">
+              <span id="enquiry-title" className="section-label">ข้อมูลที่ลูกค้าให้ไว้</span>
+              <dl className="enquiry-grid">
+                {tags.map(([k, label]) => (
+                  <div key={k}><dt>{label}</dt><dd>{call.enquiry[k]}</dd></div>
+                ))}
+              </dl>
+            </section>
+          )}
 
-          {hasTh || hasEn ? (
-            <>
-              <div className="segmented" role="group" aria-label="ภาษาของสรุป">
-                <button type="button" aria-pressed={view === 'both'} onClick={() => setView('both')} disabled={!hasTh || !hasEn}>2 ภาษา</button>
-                <button type="button" aria-pressed={view === 'th'} onClick={() => setView('th')} disabled={!hasTh}>TH</button>
-                <button type="button" aria-pressed={view === 'en'} onClick={() => setView('en')} disabled={!hasEn}>EN</button>
-              </div>
-
-              {parts.map((p) => (
-                <div key={p.lang} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {view === 'both' && <span className="hint" style={{ fontWeight: 600 }}>{p.lang === 'th' ? 'ภาษาไทย' : 'English'}</span>}
-                  <p className="summary" lang={p.lang}>{p.text}</p>
-                </div>
-              ))}
-              {view !== 'th' && !hasEn && <p className="hint">สายนี้ยังไม่มีสรุปภาษาอังกฤษ</p>}
-
-              <div className="quick-row">
-                <button type="button" className="btn btn-outline btn-sm" onClick={() => copy(summaryText, 'summary')}>
-                  {copied === 'summary' ? <><CheckIcon width={16} height={16} />คัดลอกแล้ว</> : <><CopyIcon width={16} height={16} />คัดลอกข้อความสรุป</>}
-                </button>
-                <button type="button" className={'btn btn-sm ' + (showLine ? 'btn-dark' : 'btn-outline')} aria-pressed={showLine} onClick={() => setShowLine((v) => !v)}>
-                  ตัวอย่างข้อความเมื่อเด้งเข้ากลุ่ม LINE
-                </button>
-              </div>
-
-              {showLine && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div className="line-preview" aria-label="ตัวอย่างข้อความในกลุ่ม LINE">
-                    <div className="line-bubble">{lineText}</div>
-                  </div>
-                  <span className="hint" style={{ color: lineText.length > LINE_TEXT_LIMIT ? 'var(--danger)' : undefined }}>
-                    {lineText.length.toLocaleString()} / {LINE_TEXT_LIMIT.toLocaleString()} ตัวอักษร · ข้อความอิสระ ไม่ล็อกช่องตายตัว รองรับทุกเรื่องที่ลูกค้าโทรมา
-                  </span>
+          <section className="detail-block" style={stagger(3)} aria-labelledby="summary-title">
+            <div className="block-head">
+              <span id="summary-title" className="section-label">สรุปจากน้องหินอ่อน</span>
+              {(hasTh || hasEn) && (
+                <div className="segmented segmented-sm" role="group" aria-label="ภาษาของสรุป">
+                  <button type="button" aria-pressed={view === 'both'} onClick={() => setView('both')} disabled={!hasTh || !hasEn}>2 ภาษา</button>
+                  <button type="button" aria-pressed={view === 'th'} onClick={() => setView('th')} disabled={!hasTh}>TH</button>
+                  <button type="button" aria-pressed={view === 'en'} onClick={() => setView('en')} disabled={!hasEn}>EN</button>
                 </div>
               )}
-            </>
-          ) : (
-            <p className="summary pending">กำลังสรุปบทสนทนา…</p>
-          )}
+            </div>
+            {hasTh || hasEn ? (
+              <>
+                {parts.map((p) => <p key={p.lang} className="summary detail-summary" lang={p.lang}>{p.text}</p>)}
+                {view !== 'th' && !hasEn && <p className="hint">สายนี้ยังไม่มีสรุปภาษาอังกฤษ</p>}
+                <div className="quick-row">
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => copy(summaryText, 'summary')}>
+                    {copied === 'summary' ? <><CheckIcon width={16} height={16} />คัดลอกแล้ว</> : <><CopyIcon width={16} height={16} />คัดลอกสรุป</>}
+                  </button>
+                  <button type="button" className={'btn btn-sm ' + (showLine ? 'btn-dark' : 'btn-outline')} aria-pressed={showLine} onClick={() => setShowLine((v) => !v)}>
+                    ดูข้อความที่ส่งเข้า LINE
+                  </button>
+                </div>
+                {showLine && (
+                  <div className="line-preview detail-line" aria-label="ข้อความในกลุ่ม LINE">
+                    <div className="line-bubble">{lineText}</div>
+                  </div>
+                )}
+              </>
+            ) : <p className="summary pending">กำลังสรุปบทสนทนา…</p>}
+          </section>
         </div>
 
-        {tags.length > 0 && (
-          <div className="block">
-            <span className="section-label">ข้อมูลที่ลูกค้าให้ไว้</span>
-            <div className="quick-row">
-              {tags.map(([k, label]) => (
-                <span key={k} className="chip" style={{ whiteSpace: 'normal' }}>
-                  <span className="muted">{label}</span> {call.enquiry[k]}
-                </span>
-              ))}
-            </div>
+        <section className="detail-transcript detail-block" style={stagger(2)} aria-labelledby="transcript-title">
+          <div className="block-head">
+            <span id="transcript-title" className="section-label">บทสนทนา</span>
+            {call.transcript?.length > 0 && <span className="hint">{call.transcript.length} ประโยค</span>}
           </div>
-        )}
-
-        {call.transcript?.length > 0 && (
-          <div className="block">
-            <span className="section-label">บทสนทนา</span>
-            <div className="transcript">
+          {call.transcript?.length > 0 ? (
+            <div className="transcript detail-transcript-scroll" tabIndex={0} aria-label="บทสนทนาทั้งหมด เลื่อนดูได้">
               {call.transcript.map((t, i) => (
                 <div key={i} className={'bubble-wrap ' + (t.role === 'bot' ? 'bot' : 'customer')}>
                   <span className="bubble-who">{t.role === 'bot' ? 'น้องหินอ่อน' : 'ลูกค้า'}</span>
@@ -487,14 +478,14 @@ function CallDetail({ call, customer, onRetry, onClose }) {
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          ) : <p className="hint detail-empty">ยังไม่มีบทสนทนา</p>}
+        </section>
       </div>
 
-      <div className="detail-foot">
+      <footer className="detail-foot">
         <StageBadge stage={call.stage} />
         <a className="btn btn-dark" href={`tel:${call.caller_phone}`}><PhoneIcon />โทรกลับลูกค้า</a>
-      </div>
+      </footer>
     </section>
     </div>
   );
