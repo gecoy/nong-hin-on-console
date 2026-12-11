@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { BACKEND_URL, supabase } from '@/lib/supabase.js';
-import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, SendIcon } from '@/components/Icons.jsx';
+import { ArrowRightIcon, ChatIcon, ClockIcon, GlobeIcon, MicIcon, SendIcon } from '@/components/Icons.jsx';
+import AgentSettings from '@/components/AgentSettings.jsx';
 import LineGroupChat from '@/components/LineGroupChat.jsx';
 import BusinessHoursCard from '@/components/BusinessHoursCard.jsx';
 import { DAY_KEYS, LINE_TEXT_LIMIT } from '@/lib/format.js';
@@ -32,6 +33,7 @@ function samplePreview({ lang, includePhone, includeDetails }) {
   return [block('th', 'both'), block('en', null)];
 }
 const SECTIONS = [
+  { id: 'agent', title: 'น้องหินอ่อน', detail: 'ประโยคทักทาย น้ำเสียง และเรื่องที่บอทต้องรู้ตอนรับสาย', Icon: MicIcon },
   { id: 'line', title: 'LINE Official Account', detail: 'สถานะการเชื่อมต่อ ส่งข้อความทดสอบ และแชทกลุ่ม', Icon: ChatIcon },
   { id: 'summary', title: 'รูปแบบสรุปการโทร', detail: 'เลือกภาษาและข้อมูลที่แสดงในข้อความสรุป', Icon: GlobeIcon },
   { id: 'hours', title: 'เวลาทำการและการแจ้งเตือน', detail: 'กำหนดเวลารายวันและระดับนาทีคงเหลือที่ให้เตือน', Icon: ClockIcon },
@@ -77,6 +79,16 @@ export default function SettingsPage() {
   const [sending, setSending] = useState(false);
   const [section, setSection] = useState('');
   const workspace = useWorkspacePrefs();
+
+  // เปิดหมวดจากลิงก์ได้ เช่น /settings?section=agent และจำหมวดไว้ใน URL
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('section');
+    if (SECTIONS.some(({ id }) => id === wanted)) setSection(wanted);
+  }, []);
+  useEffect(() => {
+    const url = section ? `/settings?section=${section}` : '/settings';
+    if (window.location.pathname + window.location.search !== url) window.history.replaceState(null, '', url);
+  }, [section]);
   const sectionHeading = useRef(null);
   const previousTile = useRef(null);
 
@@ -177,6 +189,7 @@ export default function SettingsPage() {
   const tileStatus = {
     line: demo ? ['โหมดเดโม', ''] : lineReady ? ['เชื่อมแล้ว', 'ok'] : lineStatus ? ['ยังไม่พร้อม', 'wait'] : null,
     summary: [{ both: 'ไทยและอังกฤษ', th: 'ภาษาไทย', en: 'ภาษาอังกฤษ' }[saved.lang] + (saved.includePhone ? ' · มีเบอร์โทร' : '') + (saved.includeDetails !== false ? ' · แยกข้อ' : ''), ''],
+    agent: ['ตั้งได้เองทุกเมื่อ มีผลกับสายถัดไป', ''],
     hours: workspace ? [openDays.length
       ? `เปิด ${openDays.length} วัน · ${firstOpen.open}–${firstOpen.close} · เตือนเมื่อเหลือ ${workspace.lowMinutes} นาที`
       : 'ยังไม่ได้ตั้งเวลาทำการ', ''] : null,
@@ -213,13 +226,15 @@ export default function SettingsPage() {
             }}>
               <span className={`settings-icon${id === 'line' ? ' line' : ''}`} aria-hidden="true"><Icon width={22} height={22} /></span>
               <span><strong>{title}</strong><small>{detail}</small>
-                {tileStatus[id] && <em className={'settings-tile-status' + (tileStatus[id][1] ? ` ${tileStatus[id][1]}` : '')}>{tileStatus[id][0]}</em>}
+                {tileStatus[id] && <span className={'settings-tile-status' + (tileStatus[id][1] ? ` ${tileStatus[id][1]}` : '')}>{tileStatus[id][0]}</span>}
               </span>
               <ArrowRightIcon className="settings-tile-arrow" width={18} height={18} aria-hidden="true" />
             </button>
           ))}
         </div>
       )}
+
+      {section === 'agent' && <AgentSettings />}
 
       <div hidden={section !== 'hours'}><BusinessHoursCard onNotice={setNotice} /></div>
 

@@ -812,3 +812,15 @@ button.product-main:focus-visible { outline: 2px solid var(--gold); outline-offs
 .detail-modal .veins { display: none; }
 .manage-modal .col-rate { display: none; }
 .manage-modal .table { min-width: 0; width: 100%; } .manage-modal .scroll-x { overflow: visible; }
+
+/* Settings hub: 2 × 2 tiles with status */
+.settings-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.settings-tile { min-height: 128px; padding: 22px 24px; gap: 18px; align-items: center; }
+.settings-tile .settings-icon { width: 48px; height: 48px; }
+.settings-tile strong { font-size: 17px; font-weight: 600; }
+.settings-tile small { font-size: 13px; line-height: 1.55; }
+.settings-tile-status { display: inline-block; margin-top: 10px; font-style: normal; font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.settings-tile-status.ok { background: var(--ok-bg); color: var(--ok); }
+.settings-tile-status.wait { background: var(--gold-soft); color: var(--gold-ink); }
+@media (max-width: 760px) { .settings-tiles { grid-template-columns: minmax(0, 1fr); } }
+.page-title h1[tabindex="-1"]:focus { outline: none; }

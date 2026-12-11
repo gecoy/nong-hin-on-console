@@ -16,7 +16,6 @@ export const APP_LINKS = [
   { href: '/pipeline', label: 'สถานะงาน', icon: KanbanIcon },
   { href: '/customers', label: 'รายชื่อลูกค้า', icon: UsersIcon },
   { href: '/products', label: 'สินค้า', icon: GemIcon },
-  { href: '/ai-agent', label: 'AI Agent', icon: MicIcon },
   { href: '/settings', label: 'ตั้งค่า', icon: SettingsIcon },
 ];
 
