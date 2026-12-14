@@ -94,6 +94,9 @@ export const MCP_TOOLS = [
   },
 ];
 
+// บอทใช้แค่ 3 ช่องนี้ ไม่ส่งน้ำเสียงที่เก็บไว้ทั้งหมดไปให้ (ข้อความสั้นลง บอทคิดเร็วขึ้น)
+const botProfile = ({ greeting = '', persona = '', instructions = '' } = {}) => ({ greeting, persona, instructions });
+
 const brief = (value, max) => (typeof value === 'string' && value.length > max ? `${value.slice(0, max - 1)}…` : value || '');
 
 // ทุกอย่างที่บอทต้องใช้ในสาย รวมเป็นการเรียกครั้งเดียว ลดจำนวนรอบที่บอทต้องหยุดรอเครื่องมือ
@@ -108,7 +111,7 @@ async function startCall(repo, rawPhone) {
   const customer = caller?.customer;
   const last = recent?.[0];
   return {
-    profile,
+    profile: botProfile(profile),
     customer: customer ? { name: customer.name, company: customer.company ?? null, note: customer.note ?? null } : null,
     last_call: last ? { started_at: last.started_at, topic: last.topic ?? null, summary: brief(last.summary, 300) } : null,
     products: products.filter(({ enabled }) => enabled).slice(0, 60).map(({ name, category, description, questions }) => ({
@@ -120,7 +123,7 @@ async function startCall(repo, rawPhone) {
 
 async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
   if (name === 'start_call') return startCall(repo, args.phone);
-  if (name === 'get_agent_profile') return getAgentProfile(repo);
+  if (name === 'get_agent_profile') return botProfile(await getAgentProfile(repo));
   if (name === 'search_products') return searchProducts(repo, args.query);
 
   if (name === 'lookup_customer') {

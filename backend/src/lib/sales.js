@@ -187,7 +187,19 @@ export async function searchProducts(repo, input) {
 }
 
 export async function getAgentProfile(repo) {
-  return (await repo.getSetting(AGENT_PROFILE_KEY)) ?? { greeting: '', persona: '', instructions: '' };
+  const saved = await repo.getSetting(AGENT_PROFILE_KEY);
+  return { greeting: '', persona: '', instructions: '', tones: [], ...saved };
+}
+
+// น้ำเสียงที่พนักงานสร้างเอง เก็บไว้เลือกใช้ซ้ำ (สูงสุด 12 แบบ)
+function agentTones(input) {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > 12) throw httpError(400, 'บันทึกน้ำเสียงได้สูงสุด 12 แบบ');
+  return input.map((tone) => ({
+    id: text(tone?.id, 60, 'รหัสน้ำเสียง', true),
+    name: text(tone?.name, 40, 'ชื่อน้ำเสียง', true),
+    text: text(tone?.text, 1200, 'รายละเอียดน้ำเสียง', true),
+  }));
 }
 
 export async function saveAgentProfile(repo, input) {
@@ -195,6 +207,7 @@ export async function saveAgentProfile(repo, input) {
     greeting: text(input?.greeting, 300, 'คำทักทาย'),
     persona: text(input?.persona, 1200, 'บุคลิก'),
     instructions: text(input?.instructions, 8000, 'คำสั่ง'),
+    tones: agentTones(input?.tones),
   };
   await repo.setSetting(AGENT_PROFILE_KEY, profile);
   return profile;

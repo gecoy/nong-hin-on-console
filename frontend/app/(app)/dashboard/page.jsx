@@ -14,6 +14,7 @@ import { formatPhone } from '@/lib/phone.js';
 import {
   DAY_KEYS, DEFAULT_SCHEDULE, ENQUIRY_FIELDS, LINE_TEXT_LIMIT, MONTHLY_MINUTES, monthMinutesUsed, callerCompany, callerName, durationSec, formatDate,
   formatDuration, formatLongToday, formatTime, greeting, initialOf, isToday, needsFollowUp,
+  bangkokDay,
 } from '@/lib/format.js';
 import { useWorkspacePrefs } from '@/lib/workspace.js';
 
@@ -241,6 +242,8 @@ export default function Dashboard() {
 
       <HoursCard hours={hours} />
 
+      {!loading && <Insights calls={calls} />}
+
       <div>
         <section className="card call-list" aria-label="รายการสาย">
           <div className="card-head">
@@ -324,6 +327,71 @@ export default function Dashboard() {
 }
 
 // กราฟแท่ง: สายที่เข้ามาในเวลาทำการ เทียบกับนอกเวลา (พนักงานไม่ได้เฝ้าโทรศัพท์ตลอดเวลา)
+// ภาพรวมเดือนนี้: หินที่ถามบ่อย, สาย 7 วันล่าสุด, เรื่องที่โทรมา
+const TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+const tally = (items) => [...items.reduce((map, key) => map.set(key, (map.get(key) || 0) + 1), new Map())]
+  .sort((a, b) => b[1] - a[1]);
+
+function BarList({ rows, empty, unit = 'สาย' }) {
+  if (!rows.length) return <p className="hint insight-empty">{empty}</p>;
+  const max = rows[0][1];
+  return (
+    <ol className="bar-list">
+      {rows.map(([label, count]) => (
+        <li key={label}>
+          <span className="bar-label">{label}</span>
+          <span className="bar-track" aria-hidden="true"><span style={{ width: `${(count / max) * 100}%` }} /></span>
+          <span className="bar-value">{count} {unit}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Insights({ calls }) {
+  const month = bangkokDay().slice(0, 7);
+  const monthCalls = calls.filter((call) => call.started_at && bangkokDay(Date.parse(call.started_at)).startsWith(month));
+  const stones = tally(monthCalls.map((call) => call.enquiry?.stone_type?.trim()).filter(Boolean)).slice(0, 5);
+  const topics = tally(monthCalls.map((call) => call.topic?.trim()).filter(Boolean)).slice(0, 5);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const time = Date.now() - (6 - i) * 86400000;
+    const key = bangkokDay(time);
+    const date = new Date(time + 7 * 3600000);
+    return { key, label: i === 6 ? 'วันนี้' : TH_DAYS[date.getUTCDay()], count: calls.filter((call) => call.started_at && bangkokDay(Date.parse(call.started_at)) === key).length };
+  });
+  const peak = Math.max(1, ...days.map((day) => day.count));
+  const week = days.reduce((sum, day) => sum + day.count, 0);
+  const newCustomers = monthCalls.filter((call) => call.customer_type === 'new').length;
+
+  return (
+    <section className="insights" aria-label="ภาพรวมเดือนนี้">
+      <div className="card insight-card">
+        <div className="insight-head"><h3>สาย 7 วันล่าสุด</h3><span className="hint">{week} สาย</span></div>
+        <div className="week-bars" role="img" aria-label={days.map((day) => `${day.label} ${day.count} สาย`).join(', ')}>
+          {days.map((day) => (
+            <div key={day.key} className={'week-bar' + (day.label === 'วันนี้' ? ' today' : '')}>
+              <span className="week-count">{day.count || ''}</span>
+              <span className="week-fill" style={{ height: `${Math.max(4, (day.count / peak) * 100)}%` }} />
+              <span className="week-label">{day.label}</span>
+            </div>
+          ))}
+        </div>
+        <p className="hint">เดือนนี้ลูกค้าใหม่ {newCustomers} สาย จากทั้งหมด {monthCalls.length} สาย</p>
+      </div>
+      <div className="card insight-card">
+        <div className="insight-head"><h3>หินที่ลูกค้าถามบ่อย</h3><span className="hint">เดือนนี้</span></div>
+        <BarList rows={stones} empty="ยังไม่มีสายที่ถามถึงชนิดหินในเดือนนี้" />
+        <Link href="/products" className="link-btn insight-link">ดูสินค้าทั้งหมด</Link>
+      </div>
+      <div className="card insight-card">
+        <div className="insight-head"><h3>ลูกค้าโทรมาเรื่องอะไร</h3><span className="hint">เดือนนี้</span></div>
+        <BarList rows={topics} empty="ยังไม่มีสายในเดือนนี้" />
+        <Link href="/pipeline" className="link-btn insight-link">ดูสถานะงาน</Link>
+      </div>
+    </section>
+  );
+}
+
 function HoursCard({ hours }) {
   const pct = hours.total ? Math.round((hours.outside / hours.total) * 100) : 0;
   return (

@@ -874,3 +874,15 @@ test('ข้อความ LINE เติมชื่อและบริษ�
   }, { lang: 'th' });
   assert.match(text, /ชื่อ: ทีม\nบริษัท: ทีมมี่มี่\nชนิดหิน: Imperial Red/);
 });
+
+test('โปรไฟล์ Agent เก็บน้ำเสียงที่สร้างเองได้ และตรวจค่าผิด', async () => {
+  const { server, req } = await startApp();
+  try {
+    const tones = [{ id: 't1', name: 'ช่างคุย', text: 'พูดเป็นกันเอง ชวนคุยเรื่องงาน' }];
+    assert.equal((await req('PUT', '/api/agent-profile', { greeting: '', persona: tones[0].text, instructions: '', tones })).status, 200);
+    const saved = await (await req('GET', '/api/agent-profile')).json();
+    assert.deepEqual(saved.tones, tones);
+    assert.equal((await req('PUT', '/api/agent-profile', { tones: [{ id: 't2', name: '', text: 'x' }] })).status, 400);
+    assert.equal((await req('PUT', '/api/agent-profile', { tones: Array.from({ length: 13 }, (_, i) => ({ id: `t${i}`, name: 'n', text: 't' })) })).status, 400);
+  } finally { server.close(); }
+});

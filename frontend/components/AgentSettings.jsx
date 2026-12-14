@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react';
 import { isDemoMode } from '@/lib/supabase.js';
 import { readDemoValue, staffRequest } from '@/lib/staff.js';
 import { BrandMark } from '@/components/Brand.jsx';
-import { CheckIcon } from '@/components/Icons.jsx';
+import { CheckIcon, XIcon } from '@/components/Icons.jsx';
 
 const DEMO_KEY = 'nong-hinon-demo-agent-profile';
-const EMPTY_PROFILE = { greeting: '', persona: '', instructions: '' };
+const EMPTY_PROFILE = { greeting: '', persona: '', instructions: '', tones: [] };
 const DEFAULT_GREETING = 'สวัสดีค่ะ Heritage Overseas ค่ะ น้องหินอ่อนรับสายแทนฝ่ายขาย สนใจหินแบบไหนคะ';
 
 const TONES = [
@@ -16,12 +16,24 @@ const TONES = [
   { id: 'brief', name: 'สั้น กระชับ', example: 'ถามทีละเรื่อง ไม่พูดยาว', text: 'พูดสั้นและตรงประเด็น ถามทีละคำถาม ไม่อธิบายยาว เหมาะกับลูกค้าหน้างานหรือผู้รับเหมาที่รีบ' },
 ];
 
-const QUICK_LINES = [
-  { label: 'เวลาเปิดร้าน', text: 'ถ้าลูกค้าถามเวลาเปิดร้าน: ร้านเปิด [วัน] เวลา [เวลา]' },
-  { label: 'การจัดส่ง', text: 'ถ้าลูกค้าถามเรื่องจัดส่ง: ส่งได้ใน [พื้นที่] ฝ่ายขายจะแจ้งค่าส่งพร้อมใบเสนอราคา' },
-  { label: 'ขอคุยกับพนักงาน', text: 'ถ้าลูกค้าขอคุยกับพนักงาน: รับชื่อและเบอร์ไว้ แล้วแจ้งว่าฝ่ายขายจะโทรกลับภายใน [เวลา]' },
-  { label: 'หน้าร้าน / โชว์รูม', text: 'ถ้าลูกค้าอยากดูของจริง: เชิญมาที่ [ที่อยู่หน้าร้าน] และแนะนำให้นัดล่วงหน้า' },
+// คำตอบสำเร็จรูป: ลูกค้าถามเรื่องไหน ให้ตอบอย่างไร (เก็บใน instructions บรรทัดละข้อ)
+const ANSWER_TEMPLATES = [
+  { topic: 'เวลาเปิดร้าน', hint: 'เช่น ร้านเปิดจันทร์–เสาร์ 08:00–17:00 หยุดวันอาทิตย์' },
+  { topic: 'การจัดส่ง', hint: 'เช่น ส่งได้ทั่วกรุงเทพฯ และปริมณฑล ฝ่ายขายจะแจ้งค่าส่งพร้อมใบเสนอราคา' },
+  { topic: 'ระยะเวลาส่งของ', hint: 'เช่น ของพร้อมส่งได้ภายใน 3–5 วันหลังยืนยันออเดอร์' },
+  { topic: 'ขอคุยกับพนักงาน', hint: 'เช่น รับชื่อและเบอร์ไว้ แจ้งว่าฝ่ายขายจะโทรกลับภายในวันนี้' },
+  { topic: 'หน้าร้าน / โชว์รูม', hint: 'เช่น เชิญมาดูของจริงที่โชว์รูมบางนา แนะนำให้นัดล่วงหน้า' },
 ];
+const ANSWER_LINE = /^ถ้าลูกค้า(?:ถาม)?(?:เรื่อง)?\s*(.+?)\s*[:：]\s*(.*)$/;
+const toAnswers = (text) => (text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line, i) => {
+  const match = ANSWER_LINE.exec(line);
+  return { id: `a${i}-${Date.now()}`, topic: match ? match[1] : '', answer: match ? match[2] : line };
+});
+const fromAnswers = (rows) => rows
+  .filter((row) => row.answer.trim() || row.topic.trim())
+  .map((row) => (row.topic.trim() ? `ถ้าลูกค้าถามเรื่อง${row.topic.trim()}: ${row.answer.trim()}` : row.answer.trim()))
+  .join('\n');
+const newId = () => (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
 
 const ALWAYS = [
   'ไม่บอกราคาในสาย ส่งต่อให้ฝ่ายขายทำใบเสนอราคา',
@@ -35,10 +47,16 @@ export default function AgentSettings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const [editTone, setEditTone] = useState(false);
+  const [toneDraft, setToneDraft] = useState(null);
+  const [answers, setAnswers] = useState([]);
 
   useEffect(() => {
-    const ready = (profile) => { setForm(profile); setSavedForm(profile); };
+    const ready = (raw) => {
+      const profile = { ...EMPTY_PROFILE, ...raw, tones: raw?.tones ?? [] };
+      setForm(profile);
+      setSavedForm(profile);
+      setAnswers(toAnswers(profile.instructions));
+    };
     if (isDemoMode) {
       ready(readDemoValue(DEMO_KEY, EMPTY_PROFILE));
       return;
@@ -51,14 +69,42 @@ export default function AgentSettings() {
   }, []);
 
   const set = (key, value) => { setSaved(false); setForm((current) => ({ ...current, [key]: value })); };
-  const dirty = form && savedForm && ['greeting', 'persona', 'instructions'].some((key) => form[key] !== savedForm[key]);
-  const activeTone = form && TONES.find((tone) => tone.text === form.persona.trim());
-  const customTone = form && form.persona.trim() && !activeTone;
+  const dirty = form && savedForm && (['greeting', 'persona', 'instructions'].some((key) => form[key] !== savedForm[key])
+    || JSON.stringify(form.tones) !== JSON.stringify(savedForm.tones));
+  const allTones = form ? [...TONES, ...form.tones.map((tone) => ({ ...tone, custom: true }))] : [];
+  const activeTone = form && allTones.find((tone) => tone.text.trim() === form.persona.trim());
 
-  function addLine(text) {
-    const current = form.instructions.trim();
-    if (current.includes(text)) return;
-    set('instructions', current ? `${current}\n${text}` : text);
+  function updateAnswers(next) {
+    setAnswers(next);
+    set('instructions', fromAnswers(next));
+  }
+  const addAnswer = (topic = '') => updateAnswers([...answers, { id: newId(), topic, answer: '' }]);
+  const changeAnswer = (id, patch) => updateAnswers(answers.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  const removeAnswer = (id) => updateAnswers(answers.filter((row) => row.id !== id));
+  const usedTopics = new Set(answers.map((row) => row.topic.trim()));
+  const filledAnswers = answers.filter((row) => row.topic.trim() && row.answer.trim());
+
+  function saveTone() {
+    const name = toneDraft.name.trim();
+    const text = toneDraft.text.trim();
+    if (!name || !text) return;
+    const exists = form.tones.some((tone) => tone.id === toneDraft.id);
+    const tones = exists
+      ? form.tones.map((tone) => (tone.id === toneDraft.id ? { id: tone.id, name, text } : tone))
+      : [...form.tones, { id: newId(), name, text }];
+    setSaved(false);
+    setForm((current) => ({ ...current, tones, persona: text }));
+    setToneDraft(null);
+  }
+
+  function deleteTone(tone) {
+    if (!window.confirm(`ลบน้ำเสียง "${tone.name}" ใช่ไหม`)) return;
+    setSaved(false);
+    setForm((current) => ({
+      ...current,
+      tones: current.tones.filter((item) => item.id !== tone.id),
+      persona: current.persona.trim() === tone.text.trim() ? '' : current.persona,
+    }));
   }
 
   async function save(event) {
@@ -104,53 +150,88 @@ export default function AgentSettings() {
             <section className="card agent-section" aria-labelledby="tone-title">
               <div className="agent-section-head">
                 <h2 id="tone-title">น้ำเสียงและบุคลิก</h2>
-                <p>เลือกแบบที่ใกล้กับร้านที่สุด</p>
+                <p>เลือกแบบที่ใกล้กับร้านที่สุด หรือสร้างแบบของร้านเองเก็บไว้ใช้</p>
               </div>
               <div className="tone-options" role="radiogroup" aria-labelledby="tone-title">
-                {TONES.map((tone) => {
+                {allTones.map((tone) => {
                   const active = activeTone?.id === tone.id;
                   return (
-                    <button key={tone.id} type="button" role="radio" aria-checked={active} className={'tone-option' + (active ? ' active' : '')}
-                      onClick={() => { set('persona', tone.text); setEditTone(false); }}>
-                      <span className="tone-check" aria-hidden="true">{active && <CheckIcon width={14} height={14} />}</span>
-                      <strong>{tone.name}</strong>
-                      <span>{tone.example}</span>
-                    </button>
+                    <div key={tone.id} className={'tone-option' + (active ? ' active' : '')}>
+                      <button type="button" role="radio" aria-checked={active} className="tone-pick" onClick={() => { set('persona', tone.text); setToneDraft(null); }}>
+                        <span className="tone-check" aria-hidden="true">{active && <CheckIcon width={14} height={14} />}</span>
+                        <strong>{tone.name}</strong>
+                        <span className="tone-sub">{tone.example || tone.text}</span>
+                      </button>
+                      {tone.custom && (
+                        <span className="tone-tools">
+                          <button type="button" className="link-btn" onClick={() => setToneDraft({ ...tone })}>แก้ไข</button>
+                          <button type="button" className="link-btn tone-delete" onClick={() => deleteTone(tone)}>ลบ</button>
+                        </span>
+                      )}
+                    </div>
                   );
                 })}
+                {form.tones.length < 12 && (
+                  <button type="button" className="tone-option tone-add" onClick={() => setToneDraft({ id: null, name: '', text: form.persona.trim() && !activeTone ? form.persona : '' })}>
+                    <strong>+ สร้างน้ำเสียงใหม่</strong>
+                    <span className="tone-sub">ตั้งชื่อและบอกว่าอยากให้พูดแบบไหน</span>
+                  </button>
+                )}
               </div>
-              {editTone || customTone ? (
-                <label className="input-group">
-                  เขียนบุคลิกเอง
-                  <textarea rows={3} maxLength={1200} value={form.persona} onChange={(e) => set('persona', e.target.value)}
-                    placeholder="เช่น พูดเหมือนพนักงานขายที่รู้เรื่องหินดี ใจเย็น อธิบายง่าย" />
-                </label>
-              ) : (
-                <button type="button" className="link-btn agent-inline-link" onClick={() => setEditTone(true)}>
-                  {form.persona ? 'ปรับข้อความเอง' : 'หรือเขียนบุคลิกเอง'}
-                </button>
+
+              {toneDraft ? (
+                <div className="tone-editor">
+                  <label className="input-group">ชื่อน้ำเสียง
+                    <input autoFocus maxLength={40} value={toneDraft.name} placeholder="เช่น ช่างคุย เป็นกันเอง" onChange={(e) => setToneDraft({ ...toneDraft, name: e.target.value })} />
+                  </label>
+                  <label className="input-group">อยากให้น้องหินอ่อนพูดแบบไหน
+                    <textarea rows={3} maxLength={1200} value={toneDraft.text} placeholder="เช่น พูดเหมือนพนักงานขายที่รู้เรื่องหินดี ใจเย็น อธิบายง่าย เรียกลูกค้าว่าพี่"
+                      onChange={(e) => setToneDraft({ ...toneDraft, text: e.target.value })} />
+                  </label>
+                  <div className="tone-editor-actions">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setToneDraft(null)}>ยกเลิก</button>
+                    <button type="button" className="btn btn-dark btn-sm" disabled={!toneDraft.name.trim() || !toneDraft.text.trim()} onClick={saveTone}>
+                      {toneDraft.id ? 'บันทึกการแก้ไข' : 'เพิ่มและใช้น้ำเสียงนี้'}
+                    </button>
+                  </div>
+                </div>
+              ) : form.persona.trim() && (
+                <p className="tone-current"><span>น้องหินอ่อนจะพูดว่า:</span> {form.persona}</p>
               )}
             </section>
 
             <section className="card agent-section" aria-labelledby="notes-title">
               <div className="agent-section-head">
-                <h2 id="notes-title">เรื่องที่น้องหินอ่อนควรรู้</h2>
-                <p>เขียนเป็นข้อ ๆ เหมือนบอกพนักงานใหม่ แตะหัวข้อด้านล่างเพื่อเพิ่มตัวอย่าง แล้วแก้ข้อความใน [ ] ให้ตรงกับร้าน</p>
+                <h2 id="notes-title">คำตอบสำเร็จรูป</h2>
+                <p>ลูกค้ามักถามเรื่องไหน ให้น้องหินอ่อนตอบอย่างไร ใส่ทีละเรื่อง</p>
               </div>
-              <div className="quick-lines" role="group" aria-label="เพิ่มตัวอย่าง">
-                {QUICK_LINES.map((line) => {
-                  const added = form.instructions.includes(line.text);
-                  return (
-                    <button key={line.label} type="button" className={'pill' + (added ? ' active' : '')} disabled={added} onClick={() => addLine(line.text)}>
-                      {added ? <CheckIcon width={14} height={14} /> : '+'} {line.label}
-                    </button>
-                  );
-                })}
+              {answers.length > 0 && (
+                <ul className="answer-list">
+                  {answers.map((row) => {
+                    const template = ANSWER_TEMPLATES.find((item) => item.topic === row.topic.trim());
+                    return (
+                      <li key={row.id} className="answer-row">
+                        <label className="answer-topic">
+                          <span>ลูกค้าถามเรื่อง</span>
+                          <input value={row.topic} maxLength={60} placeholder="เช่น เวลาเปิดร้าน" onChange={(e) => changeAnswer(row.id, { topic: e.target.value })} />
+                        </label>
+                        <label className="answer-text">
+                          <span>ให้ตอบว่า</span>
+                          <textarea rows={2} maxLength={500} value={row.answer} placeholder={template?.hint || 'เขียนคำตอบสั้น ๆ'} onChange={(e) => changeAnswer(row.id, { answer: e.target.value })} />
+                        </label>
+                        <button type="button" className="icon-btn answer-remove" aria-label={`ลบคำตอบ ${row.topic || ''}`} onClick={() => removeAnswer(row.id)}><XIcon /></button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="quick-lines" role="group" aria-label="เพิ่มเรื่องที่ลูกค้าถามบ่อย">
+                {ANSWER_TEMPLATES.filter((item) => !usedTopics.has(item.topic)).map((item) => (
+                  <button key={item.topic} type="button" className="pill" onClick={() => addAnswer(item.topic)}>+ {item.topic}</button>
+                ))}
+                <button type="button" className="pill pill-dark" onClick={() => addAnswer()}>+ เรื่องอื่น</button>
               </div>
-              <textarea rows={7} maxLength={8000} value={form.instructions} aria-label="เรื่องที่น้องหินอ่อนควรรู้"
-                placeholder={'เช่น\nถ้าลูกค้าถามเวลาเปิดร้าน: ร้านเปิด จันทร์–เสาร์ 08:00–17:00\nถ้าลูกค้าเป็นผู้รับเหมา: ถามชื่อโครงการด้วย'}
-                onChange={(e) => set('instructions', e.target.value)} />
-              {form.instructions.includes('[') && <p className="hint agent-warn">ยังมีข้อความใน [ ] ที่ต้องแก้ให้เป็นข้อมูลจริงของร้าน</p>}
+              {answers.length === 0 && <p className="hint">ยังไม่มีคำตอบสำเร็จรูป แตะหัวข้อด้านบนเพื่อเริ่ม</p>}
             </section>
           </div>
 
@@ -161,6 +242,15 @@ export default function AgentSettings() {
                 <span className="agent-avatar"><BrandMark size={34} /></span>
                 <p className="agent-bubble">{form.greeting.trim() || DEFAULT_GREETING}</p>
               </div>
+              {filledAnswers.slice(0, 2).map((row) => (
+                <div key={row.id} className="agent-qa">
+                  <p className="agent-bubble agent-bubble-customer">ขอถามเรื่อง{row.topic}หน่อยครับ</p>
+                  <div className="agent-call">
+                    <span className="agent-avatar"><BrandMark size={34} /></span>
+                    <p className="agent-bubble">{row.answer}</p>
+                  </div>
+                </div>
+              ))}
               <p className="hint">น้ำเสียง: {activeTone ? activeTone.name : form.persona.trim() ? 'ตามที่เขียนเอง' : 'ค่าตั้งต้นของน้องหินอ่อน'}</p>
             </div>
             <div className="card agent-always">
