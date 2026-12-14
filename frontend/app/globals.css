@@ -851,7 +851,7 @@ button.tone-add strong { font-size: 15px; font-weight: 600; color: var(--gold-in
 @media (max-width: 720px) { .answer-row { grid-template-columns: minmax(0, 1fr) auto; } .answer-text { grid-column: 1; } .answer-remove { grid-row: 1; grid-column: 2; margin-top: 0; } }
 
 /* ---------- Dashboard insights ---------- */
-.insights { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.insights { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .insight-card { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; min-height: 240px; }
 .insight-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .insight-head h3 { font-size: 15px; font-weight: 600; }

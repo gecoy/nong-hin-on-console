@@ -95,7 +95,9 @@ export const MCP_TOOLS = [
 ];
 
 // บอทใช้แค่ 3 ช่องนี้ ไม่ส่งน้ำเสียงที่เก็บไว้ทั้งหมดไปให้ (ข้อความสั้นลง บอทคิดเร็วขึ้น)
-const botProfile = ({ greeting = '', persona = '', instructions = '' } = {}) => ({ greeting, persona, instructions });
+// คำตอบสำเร็จรูปที่ยังไม่ได้กรอกคำตอบ (บรรทัดลงท้ายด้วย ":") ไม่ส่งให้บอท
+const filledLines = (text) => String(text || '').split('\n').filter((line) => line.trim() && !/[:：]\s*$/.test(line)).join('\n');
+const botProfile = ({ greeting = '', persona = '', instructions = '' } = {}) => ({ greeting, persona, instructions: filledLines(instructions) });
 
 const brief = (value, max) => (typeof value === 'string' && value.length > max ? `${value.slice(0, max - 1)}…` : value || '');
 

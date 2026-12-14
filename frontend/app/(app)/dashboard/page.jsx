@@ -327,32 +327,12 @@ export default function Dashboard() {
 }
 
 // กราฟแท่ง: สายที่เข้ามาในเวลาทำการ เทียบกับนอกเวลา (พนักงานไม่ได้เฝ้าโทรศัพท์ตลอดเวลา)
-// ภาพรวมเดือนนี้: หินที่ถามบ่อย, สาย 7 วันล่าสุด, เรื่องที่โทรมา
+// ภาพรวม: สาย 7 วันล่าสุด
 const TH_DAYS = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
-const tally = (items) => [...items.reduce((map, key) => map.set(key, (map.get(key) || 0) + 1), new Map())]
-  .sort((a, b) => b[1] - a[1]);
-
-function BarList({ rows, empty, unit = 'สาย' }) {
-  if (!rows.length) return <p className="hint insight-empty">{empty}</p>;
-  const max = rows[0][1];
-  return (
-    <ol className="bar-list">
-      {rows.map(([label, count]) => (
-        <li key={label}>
-          <span className="bar-label">{label}</span>
-          <span className="bar-track" aria-hidden="true"><span style={{ width: `${(count / max) * 100}%` }} /></span>
-          <span className="bar-value">{count} {unit}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 function Insights({ calls }) {
   const month = bangkokDay().slice(0, 7);
   const monthCalls = calls.filter((call) => call.started_at && bangkokDay(Date.parse(call.started_at)).startsWith(month));
-  const stones = tally(monthCalls.map((call) => call.enquiry?.stone_type?.trim()).filter(Boolean)).slice(0, 5);
-  const topics = tally(monthCalls.map((call) => call.topic?.trim()).filter(Boolean)).slice(0, 5);
   const days = Array.from({ length: 7 }, (_, i) => {
     const time = Date.now() - (6 - i) * 86400000;
     const key = bangkokDay(time);
@@ -377,16 +357,6 @@ function Insights({ calls }) {
           ))}
         </div>
         <p className="hint">เดือนนี้ลูกค้าใหม่ {newCustomers} สาย จากทั้งหมด {monthCalls.length} สาย</p>
-      </div>
-      <div className="card insight-card">
-        <div className="insight-head"><h3>หินที่ลูกค้าถามบ่อย</h3><span className="hint">เดือนนี้</span></div>
-        <BarList rows={stones} empty="ยังไม่มีสายที่ถามถึงชนิดหินในเดือนนี้" />
-        <Link href="/products" className="link-btn insight-link">ดูสินค้าทั้งหมด</Link>
-      </div>
-      <div className="card insight-card">
-        <div className="insight-head"><h3>ลูกค้าโทรมาเรื่องอะไร</h3><span className="hint">เดือนนี้</span></div>
-        <BarList rows={topics} empty="ยังไม่มีสายในเดือนนี้" />
-        <Link href="/pipeline" className="link-btn insight-link">ดูสถานะงาน</Link>
       </div>
     </section>
   );
