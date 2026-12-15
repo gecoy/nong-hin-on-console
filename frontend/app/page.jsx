@@ -65,7 +65,7 @@ const PRICING = [
 const CONNECT_STEPS = [
   { number: '01', title: 'ลูกค้าโทรเข้าเบอร์เดิม', detail: 'ลูกค้าโทรเข้าเบอร์มือถือไทยของบริษัทตามปกติ ไม่ต้องเปลี่ยนหรือประกาศเบอร์ใหม่' },
   { number: '02', title: 'SIM Call Forwarding → SIP', detail: 'ตั้งค่าโอนสายอัตโนมัติเมื่อไม่มีคนรับหรือนอกเวลาทำการ ไปยัง SIP Gateway' },
-  { number: '03', title: 'น้องหินอ่อน + ElevenLabs', detail: 'AI รับสายด้วยเสียงผู้หญิงไทยที่เป็นธรรมชาติ พร้อมถอดเสียงหลายภาษาผ่าน ElevenLabs ASR คิดค่าบริการตามนาที ไม่จำกัดคู่สายซ้อน' },
+  { number: '03', title: 'น้องหินอ่อน + Botnoi Voicebot', detail: 'AI รับสายด้วยเสียงผู้หญิงไทยที่เป็นธรรมชาติ ฟังและตอบผ่าน Botnoi Voicebot คิดค่าบริการตามนาที ไม่จำกัดคู่สายซ้อน' },
   { number: '04', title: 'สรุปอิสระส่งเข้า LINE', detail: 'ส่งใจความสำคัญภาษาไทยและอังกฤษเข้ากลุ่ม LINE ฝ่ายขาย เพื่อให้ทีมติดตามงานต่อได้ทันที' },
 ];
 
@@ -2007,7 +2007,7 @@ export default function Landing() {
           <div><span className="lp-assurance-mark">02</span><p><strong>สัญญายืดหยุ่น</strong><small>พูดคุยระยะเวลาและปริมาณนาทีให้เหมาะกับธุรกิจได้</small></p></div>
           <div><span className="lp-assurance-mark">03</span><p><strong>LINE Official Account</strong><small>โควตาข้อความ LINE คิดตามแพ็กเกจ OA และจำนวนผู้รับ แยกจากนาทีสนทนา</small></p></div>
         </div>
-        <p className="lp-pricing-disclaimer">ราคาเป็นประมาณการจากนาทีที่เลือก ยังไม่รวมค่าใช้จ่ายของผู้ให้บริการโทรศัพท์, SIP, ElevenLabs และ LINE ที่อาจแตกต่างตามการใช้งานจริง ทั้งนี้น้องหินอ่อนไม่แจ้งราคาสินค้าแทนฝ่ายขายระหว่างการสนทนา</p>
+        <p className="lp-pricing-disclaimer">ราคาเป็นประมาณการจากนาทีที่เลือก ยังไม่รวมค่าใช้จ่ายของผู้ให้บริการโทรศัพท์, SIP และ LINE ที่อาจแตกต่างตามการใช้งานจริง ทั้งนี้น้องหินอ่อนไม่แจ้งราคาสินค้าแทนฝ่ายขายระหว่างการสนทนา</p>
       </section>
 
       <div className="lp-band-wrap">
