@@ -380,7 +380,9 @@ test('MCP tools/list คืนรายชื่อเครื่องมื�
     assert.equal(res.status, 200);
     const data = await res.json();
     const names = data.result.tools.map((t) => t.name);
-    assert.deepEqual(names, ['start_call', 'get_agent_profile', 'search_products', 'lookup_customer', 'get_recent_calls_by_phone', 'submit_call_record']);
+    assert.deepEqual(names, ['start_call', 'search_products']);
+    const removed = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'submit_call_record', arguments: {} } });
+    assert.equal((await removed.json()).error.code, -32602);
 
     const getRes = await req('GET', '/api/mcp');
     assert.equal(getRes.status, 200);
@@ -463,8 +465,8 @@ test('MCP อ่านโปรไฟล์ที่พนักงานบั�
   try {
     const profile = { greeting: 'สวัสดีค่ะ', persona: 'สุภาพ', instructions: 'ถามรายละเอียดทีละข้อ' };
     assert.equal((await req('PUT', '/api/agent-profile', profile)).status, 200);
-    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'get_agent_profile' } });
-    assert.deepEqual(JSON.parse((await res.json()).result.content[0].text), profile);
+    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'start_call', arguments: {} } });
+    assert.deepEqual(JSON.parse((await res.json()).result.content[0].text).profile, profile);
     const customer = await repo.ensureCustomer({ name: 'ลูกค้าทดสอบ', phone: '+66809999999' });
     const url = `/api/customer-follow-ups/${customer.id}`;
     assert.equal((await req('PUT', url, { status: 'sent' })).status, 400);
@@ -473,27 +475,25 @@ test('MCP อ่านโปรไฟล์ที่พนักงานบั�
   } finally { server.close(); }
 });
 
-test('MCP tools/call lookup_customer เจอลูกค้าเก่า +66891111187', async () => {
+test('MCP start_call รู้จักลูกค้าเก่าจากเบอร์ 089-111-1187', async () => {
   const { server, req } = await startApp();
   try {
     const res = await req('POST', '/api/mcp', {
       jsonrpc: '2.0',
       id: 2,
       method: 'tools/call',
-      params: { name: 'lookup_customer', arguments: { phone: '089-111-1187' } },
+      params: { name: 'start_call', arguments: { phone: '089-111-1187' } },
     });
     assert.equal(res.status, 200);
     const rpc = await res.json();
     assert.equal(rpc.result.isError, false);
     const payload = JSON.parse(rpc.result.content[0].text);
-    assert.equal(payload.known, true);
-    assert.equal(payload.phone, '+66891111187');
     assert.equal(payload.customer.name, 'คุณธนพล');
     assert.equal(payload.customer.company, 'หจก. ธนพลก่อสร้าง');
   } finally { server.close(); }
 });
 
-test('MCP tools/call get_recent_calls_by_phone ดึงประวัติสายล่าสุดเรียงจากใหม่ไปเก่า', async () => {
+test('MCP start_call ส่งสายล่าสุดของเบอร์นั้นเป็น last_call', async () => {
   const { server, req, repo } = await startApp();
   try {
     await repo.createCall({ caller_phone: '+66891111187', customer_type: 'existing', started_at: '2026-12-01T10:00:00Z', summary: 'สายเก่า' });
@@ -503,38 +503,25 @@ test('MCP tools/call get_recent_calls_by_phone ดึงประวัติส
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
-      params: { name: 'get_recent_calls_by_phone', arguments: { phone: '0891111187', limit: 5 } },
+      params: { name: 'start_call', arguments: { phone: '0891111187' } },
     });
-    const rpc = await res.json();
-    const payload = JSON.parse(rpc.result.content[0].text);
-    assert.equal(payload.calls.length, 2);
-    assert.equal(payload.calls[0].summary, 'สายล่าสุด');
-    assert.equal(payload.calls[1].summary, 'สายเก่า');
+    const payload = JSON.parse((await res.json()).result.content[0].text);
+    assert.equal(payload.last_call.summary, 'สายล่าสุด');
   } finally { server.close(); }
 });
 
-test('MCP tools/call submit_call_record สรุปอัตโนมัติและส่ง LINE สำเร็จ', async () => {
+test('บันทึกสายผ่าน REST สรุปอัตโนมัติและส่ง LINE สำเร็จ', async () => {
   const { server, req, line } = await startApp();
   try {
-    const res = await req('POST', '/api/mcp', {
-      jsonrpc: '2.0',
-      id: 4,
-      method: 'tools/call',
-      params: {
-        name: 'submit_call_record',
-        arguments: {
-          caller_phone: '0891111187',
-          transcript: [
-            { role: 'bot', text: 'สวัสดีค่ะ น้องหินอ่อนรับสายค่ะ' },
-            { role: 'customer', text: 'ขอสั่งเพิ่มหินอ่อนคาราร่า 20 ตารางเมตรครับ' },
-          ],
-        },
-      },
+    const res = await req('POST', '/api/calls', {
+      caller_phone: '0891111187',
+      transcript: [
+        { role: 'bot', text: 'สวัสดีค่ะ น้องหินอ่อนรับสายค่ะ' },
+        { role: 'customer', text: 'ขอสั่งเพิ่มหินอ่อนคาราร่า 20 ตารางเมตรครับ' },
+      ],
     });
-    assert.equal(res.status, 200);
-    const rpc = await res.json();
-    assert.equal(rpc.result.isError, false);
-    const call = JSON.parse(rpc.result.content[0].text);
+    assert.equal(res.status, 201);
+    const call = await res.json();
     assert.equal(call.stage, 'sent');
     assert.equal(call.customer_type, 'existing');
     assert.equal(call.caller_name, 'คุณธนพล');
@@ -546,7 +533,7 @@ test('MCP tools/call submit_call_record สรุปอัตโนมัติ�
   } finally { server.close(); }
 });
 
-test('MCP บันทึกรายละเอียดครบหกช่องของลูกค้าใหม่และส่งสรุปเข้า LINE', async () => {
+test('บันทึกรายละเอียดครบหกช่องของลูกค้าใหม่และส่งสรุปเข้า LINE', async () => {
   const { server, req, repo, line } = await startApp();
   const enquiry = {
     name: 'คุณมะลิ',
@@ -557,22 +544,13 @@ test('MCP บันทึกรายละเอียดครบหกช่�
     delivery_location: 'บางนา',
   };
   try {
-    const res = await req('POST', '/api/mcp', {
-      jsonrpc: '2.0',
-      id: 5,
-      method: 'tools/call',
-      params: {
-        name: 'submit_call_record',
-        arguments: {
-          caller_phone: '0892223333',
-          transcript: [{ role: 'customer', text: 'ต้องการสั่งหินค่ะ' }],
-          enquiry: { ...enquiry, size: ' 60 × 60 ซม. ', extra: 'ไม่ใช่รายละเอียดลูกค้า' },
-        },
-      },
+    const res = await req('POST', '/api/calls', {
+      caller_phone: '0892223333',
+      transcript: [{ role: 'customer', text: 'ต้องการสั่งหินค่ะ' }],
+      enquiry: { ...enquiry, size: ' 60 × 60 ซม. ', extra: 'ไม่ใช่รายละเอียดลูกค้า' },
     });
-    const { result } = await res.json();
-    assert.equal(result.isError, false);
-    const call = JSON.parse(result.content[0].text);
+    assert.equal(res.status, 201);
+    const call = await res.json();
     assert.equal(call.customer_type, 'new');
     assert.equal(call.caller_name, enquiry.name);
     assert.equal(call.caller_company, enquiry.company);

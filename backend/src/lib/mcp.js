@@ -1,5 +1,5 @@
 import { normalizePhone } from './phone.js';
-import { lookupCaller, submitCallRecord } from './pipeline.js';
+import { lookupCaller } from './pipeline.js';
 import { getAgentProfile, listProducts, searchProducts } from './sales.js';
 
 export const MCP_TOOLS = [
@@ -13,84 +13,10 @@ export const MCP_TOOLS = [
     },
   },
   {
-    name: 'get_agent_profile',
-    annotations: { readOnlyHint: true },
-    description: 'อ่านคำทักทาย บุคลิก และคำสั่งเสริมที่ตั้งจากหน้า AI Agent เรียกหนึ่งครั้งต่อสาย ช่องว่างใช้ค่าของ Botnoi',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
     name: 'search_products',
     annotations: { readOnlyHint: true },
     description: 'ค้นสินค้าที่เปิดใช้งาน เมื่อระบุสินค้าที่ลูกค้าสนใจได้แล้วให้ถาม questions ของสินค้านั้นทีละข้อและข้ามข้อมูลที่ทราบแล้ว ผล related หรือ closest ให้ถามยืนยันสินค้าก่อนนำคำถามมาใช้ ใช้ผลค้นหาโดยไม่เดาสต๊อกหรือราคา',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
-  },
-  {
-    name: 'lookup_customer',
-    annotations: { readOnlyHint: true },
-    description: 'ค้นหาข้อมูลลูกค้าจากเบอร์โทร เพื่อให้บอททักชื่อลูกค้าเก่าได้ทันทีตอนรับสาย',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        phone: { type: 'string', description: 'เบอร์ผู้โทรจริงจาก caller ID ของสายเข้า (รองรับเบอร์ไทย)' },
-      },
-      required: ['phone'],
-    },
-  },
-  {
-    name: 'get_recent_calls_by_phone',
-    annotations: { readOnlyHint: true },
-    description: 'ดึงประวัติสรุปสายล่าสุดของเบอร์โทรศัพท์ เพื่อใช้เป็นบริบทการสนทนา',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        phone: { type: 'string', description: 'เบอร์โทรศัพท์ลูกค้า' },
-        limit: { type: 'integer', description: 'จำนวนสายล่าสุดที่ต้องการ (ค่าเริ่มต้น 5)', default: 5 },
-      },
-      required: ['phone'],
-    },
-  },
-  {
-    name: 'submit_call_record',
-    annotations: { readOnlyHint: false, destructiveHint: false },
-    description: 'บันทึกครั้งเดียวหลังจบสาย สรุปจาก transcript ถ้ายังไม่มี summary และส่งเข้ากลุ่ม LINE ทันที',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        caller_phone: { type: 'string', description: 'เบอร์ผู้โทรจริงจาก caller ID ของสายเข้า (ไม่ใช้เบอร์ปลายทาง)' },
-        started_at: { type: 'string', description: 'เวลาเริ่มสาย (ISO 8601)' },
-        ended_at: { type: 'string', description: 'เวลาวางสาย (ISO 8601)' },
-        transcript: {
-          type: 'array',
-          description: 'รายการบทสนทนา [{ role: "bot"|"customer", text: "..." }]',
-          items: {
-            type: 'object',
-            properties: {
-              role: { type: 'string', enum: ['bot', 'customer'] },
-              text: { type: 'string' },
-            },
-            required: ['role', 'text'],
-          },
-        },
-        summary: { type: 'string', description: 'สรุปภาษาไทยแบบอิสระ (ถ้าไม่ส่ง ระบบจะสรุปให้จาก transcript)' },
-        summary_en: { type: 'string', description: 'สรุปภาษาอังกฤษแบบอิสระ' },
-        topic: { type: 'string', description: 'หัวข้อเรื่อง' },
-        caller_name: { type: 'string', description: 'ชื่อผู้ติดต่อ' },
-        caller_company: { type: 'string', description: 'บริษัทผู้ติดต่อ' },
-        enquiry: {
-          type: 'object',
-          description: 'รายละเอียดสายสอบถามหรือสั่งซื้อหิน ใช้เฉพาะข้อมูลที่ผู้โทรให้หรือยืนยัน และละช่องที่ยังไม่ทราบ',
-          properties: {
-            name: { type: 'string', description: 'ชื่อผู้ติดต่อ' },
-            company: { type: 'string', description: 'ชื่อบริษัท หรือระบุว่าติดต่อในนามบุคคลเมื่อยืนยันแล้ว' },
-            stone_type: { type: 'string', description: 'ชนิดหิน' },
-            size: { type: 'string', description: 'ขนาดพร้อมหน่วย' },
-            quantity: { type: 'string', description: 'จำนวนพร้อมหน่วย' },
-            delivery_location: { type: 'string', description: 'สถานที่จัดส่ง' },
-          },
-        },
-      },
-      required: ['caller_phone'],
-    },
   },
 ];
 
@@ -136,34 +62,12 @@ async function startCall(repo, rawPhone) {
   };
 }
 
-async function executeTool(name, args = {}, { repo, line, config, fetchImpl }) {
+// เหลือแค่ 2 เครื่องมือที่บอทใช้จริง (ตัวเก่า get_agent_profile, lookup_customer, get_recent_calls_by_phone รวมอยู่ใน start_call แล้ว
+// ส่วนการบันทึกสายใช้ webhook ของ Botnoi เพื่อไม่ให้สายและข้อความ LINE ซ้ำ)
+async function executeTool(name, args = {}, { repo }) {
   if (name === 'start_call') return startCall(repo, args.phone);
-  if (name === 'get_agent_profile') return botProfile(await getAgentProfile(repo));
   if (name === 'search_products') return searchProducts(repo, args.query);
 
-  if (name === 'lookup_customer') {
-    const { phone, customer } = await lookupCaller(repo, args.phone);
-    if (!phone) throw new Error('phone ไม่ถูกต้อง');
-    return {
-      known: Boolean(customer),
-      phone,
-      customer: customer
-        ? { id: customer.id, name: customer.name, company: customer.company ?? null, note: customer.note ?? null }
-        : null,
-    };
-  }
-
-  if (name === 'get_recent_calls_by_phone') {
-    const phone = normalizePhone(args.phone);
-    if (!phone) throw new Error('phone ไม่ถูกต้อง');
-    const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, 20) : 5;
-    const calls = await repo.listCallsByPhone(phone, limit);
-    return { phone, calls };
-  }
-
-  if (name === 'submit_call_record') {
-    return submitCallRecord(repo, line, config, args, { fetchImpl });
-  }
 
   throw new Error(`ไม่พบ tool: ${name}`);
 }
