@@ -1953,7 +1953,7 @@ export default function Landing() {
             <h2 id="pricing-title" className="lp-h2">เริ่มจากปริมาณสาย แล้วดูงบประมาณได้ทันที</h2>
             <p>ยิ่งมีปริมาณการใช้งานมาก อัตราค่าบริการต่อนาทียิ่งคุ้มค่า</p>
           </div>
-          <div className="lp-pricing-heading-note"><span className="lp-live-dot" /> ไม่มีค่าใช้จ่ายแอบแฝง</div>
+          <div className="lp-pricing-heading-note"><span className="lp-live-dot" /> แจ้งค่าใช้จ่ายครบก่อนเริ่มงาน</div>
         </div>
 
         <div className="lp-pricing-workspace">
@@ -2003,9 +2003,9 @@ export default function Landing() {
         </div>
 
         <div className="lp-pricing-assurances">
-          <div><span className="lp-assurance-mark">01</span><p><strong>Setup Fee</strong><small>แจ้งค่าใช้จ่ายตามรูปแบบการเชื่อมต่อและขอบเขตติดตั้งก่อนเริ่มงาน</small></p></div>
+          <div><span className="lp-assurance-mark">01</span><p><strong>ค่าติดตั้ง 25,000 บาท / ปี</strong><small>ค่าแรกเข้าสำหรับติดตั้งและเชื่อมต่อระบบ จ่ายแยกจากค่าบริการรายเดือน</small></p></div>
           <div><span className="lp-assurance-mark">02</span><p><strong>สัญญายืดหยุ่น</strong><small>พูดคุยระยะเวลาและปริมาณนาทีให้เหมาะกับธุรกิจได้</small></p></div>
-          <div><span className="lp-assurance-mark">03</span><p><strong>LINE Official Account</strong><small>โควตาข้อความ LINE คิดตามแพ็กเกจ OA และจำนวนผู้รับ แยกจากนาทีสนทนา</small></p></div>
+          <div><span className="lp-assurance-mark">03</span><p><strong>ไม่รวม LINE Push API</strong><small>ค่าส่งข้อความ LINE ลูกค้าชำระกับ LINE Official Account เอง ไม่รวมในแพ็กเกจ</small></p></div>
         </div>
         <p className="lp-pricing-disclaimer">ราคาเป็นประมาณการจากนาทีที่เลือก ยังไม่รวมค่าใช้จ่ายของผู้ให้บริการโทรศัพท์, SIP และ LINE ที่อาจแตกต่างตามการใช้งานจริง ทั้งนี้น้องหินอ่อนไม่แจ้งราคาสินค้าแทนฝ่ายขายระหว่างการสนทนา</p>
       </section>

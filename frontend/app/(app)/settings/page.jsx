@@ -13,7 +13,7 @@ import { staffRequest } from '@/lib/staff.js';
 const STORAGE_KEY = 'nong-hinon-settings';
 const STATUS_CACHE = 'nong-hinon-line-status';
 const DEFAULT_PREFS = { lang: 'both', includePhone: true, includeDetails: true };
-const SAMPLE_PHONE = '081-111-4521';
+const SAMPLE_PHONE = '099-999-9999';
 // ตัวอย่างข้อความ LINE แบบเดียวกับ backend/src/lib/message.js
 const SAMPLE_DETAILS = [
   ['ชื่อ', 'Name', 'สมชาย'], ['บริษัท', 'Company', 'หินดีก่อสร้าง'], ['ชนิดหิน', 'Stone', 'แกรนิตดำ'],
