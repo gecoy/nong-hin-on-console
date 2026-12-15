@@ -41,6 +41,9 @@ function labelledParts(value = '') {
   return parts;
 }
 
+const SIZE = /\d+(?:\.\d+)?\s*(?:x|×|\*|คูณ)\s*\d+(?:\.\d+)?\s*(?:ซม\.?|เซนติเมตร|cm\.?|มม\.?)?/i;
+const QUANTITY = /\d[\d,]*(?:\.\d+)?\s*(?:ตร\.?\s*ม\.?|ตารางเมตร|แผ่น|ชิ้น|ตัน|sq\.?\s*m|m2)/i;
+
 function parseAnalysis(analysis) {
   const values = analysisValues(analysis);
 
@@ -60,9 +63,15 @@ function parseAnalysis(analysis) {
     if (parts['ชื่อ']) enquiry.name = parts['ชื่อ'];
     if (parts['บริษัท'] && !enquiry.company) enquiry.company = parts['บริษัท'];
   }
-  const sizes = labelledParts(values.get('size_and_quantity'));
+  const sizeText = values.get('size_and_quantity');
+  const sizes = labelledParts(sizeText);
   if (sizes['ขนาด']) enquiry.size = sizes['ขนาด'];
   if (sizes['จำนวน']) enquiry.quantity = sizes['จำนวน'];
+  // Botnoi บางครั้งไม่ใส่หัวข้อ เช่น "40x60 ซม. 50 ตร.ม." ให้แยกจากรูปแบบตัวเลขแทน
+  if (sizeText && !enquiry.size) enquiry.size = SIZE.exec(sizeText)?.[0].trim();
+  if (sizeText && !enquiry.quantity) enquiry.quantity = QUANTITY.exec(sizeText)?.[0].trim();
+  if (!enquiry.size) delete enquiry.size;
+  if (!enquiry.quantity) delete enquiry.quantity;
   return enquiry;
 }
 

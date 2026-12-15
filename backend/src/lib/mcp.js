@@ -26,9 +26,17 @@ const filledLines = (text) => String(text || '').split('\n').filter((line) => li
 const botProfile = ({ greeting = '', persona = '', instructions = '' } = {}) => ({ greeting, persona, instructions: filledLines(instructions) });
 
 const ORDER_KEYS = ['stone_type', 'size', 'quantity', 'delivery_location'];
-const lastOrder = (enquiry) => {
+// ค่าที่บอกแค่ว่า "เหมือนเดิม" ไม่ใช่ข้อมูลจริง ให้ข้ามไปหาค่าจริงจากสายก่อนหน้า
+const PLACEHOLDER = /เดิม|เหมือน(?:ครั้ง|รอบ)?ก่อน|ไม่ทราบ|ไม่ระบุ|ยังไม่แน่ใจ/;
+// รวมออเดอร์ล่าสุดจากหลายสาย: แต่ละช่องใช้ค่าจริงล่าสุดที่เคยได้
+const lastOrder = (calls) => {
   const order = {};
-  for (const key of ORDER_KEYS) if (enquiry?.[key]) order[key] = enquiry[key];
+  for (const call of calls) {
+    for (const key of ORDER_KEYS) {
+      const value = call?.enquiry?.[key];
+      if (!order[key] && typeof value === 'string' && value.trim() && !PLACEHOLDER.test(value)) order[key] = value.trim();
+    }
+  }
   return Object.keys(order).length ? order : null;
 };
 
@@ -41,7 +49,7 @@ async function startCall(repo, rawPhone) {
     getAgentProfile(repo),
     listProducts(repo),
     phone ? lookupCaller(repo, phone) : null,
-    phone ? repo.listCallsByPhone(phone, 1) : [],
+    phone ? repo.listCallsByPhone(phone, 5) : [],
   ]);
   const customer = caller?.customer;
   const last = recent?.[0];
@@ -53,7 +61,7 @@ async function startCall(repo, rawPhone) {
       started_at: last.started_at,
       topic: last.topic ?? null,
       summary: brief(last.summary, 300),
-      order: lastOrder(last.enquiry),
+      order: lastOrder(recent),
     } : null,
     products: products.filter(({ enabled }) => enabled).slice(0, 60).map(({ name, category, description, questions }) => ({
       name, category, description: brief(description, 160), questions: questions ?? [],

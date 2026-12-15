@@ -846,6 +846,17 @@ test('MCP start_call คืนโปรไฟล์ ลูกค้า สาย
   } finally { server.close(); }
 });
 
+test('MCP start_call ข้าม "ขนาดเดิม/ที่เดิม" แล้วใช้ค่าจริงจากสายก่อนหน้า', async () => {
+  const { server, req, repo } = await startApp();
+  try {
+    await repo.createCall({ caller_phone: '+66625200791', started_at: '2026-12-15T05:17:00Z', enquiry: { stone_type: 'แกรนิตดำ', size: '40 x 60 ซม.', delivery_location: 'บางนา' } });
+    await repo.createCall({ caller_phone: '+66625200791', started_at: '2026-12-15T06:34:00Z', enquiry: { stone_type: 'แกรนิตดำ', size: 'ขนาดเดิม', quantity: '50 ตร.ม.', delivery_location: 'ที่เดิม' } });
+    const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'start_call', arguments: { phone: '0625200791' } } });
+    const order = JSON.parse((await res.json()).result.content[0].text).last_call.order;
+    assert.deepEqual(order, { stone_type: 'แกรนิตดำ', size: '40 x 60 ซม.', quantity: '50 ตร.ม.', delivery_location: 'บางนา' });
+  } finally { server.close(); }
+});
+
 test('ข้อความ LINE เติมชื่อและบริษัทของลูกค้าเก่าที่บอทไม่ได้ถามซ้ำ', () => {
   const text = buildSummaryText({
     started_at: '2026-12-11T10:18:28Z', customer_type: 'existing', caller_phone: '+66625200791',
