@@ -89,8 +89,8 @@ export function initialOf(name) {
   return (name || '?').replace(/^คุณ/, '').trim().charAt(0) || '?';
 }
 
-// แพ็กเกจนาทีของลูกค้า (ร่างราคา 4,000 บาท / 800 นาที)
-export const MONTHLY_MINUTES = 800;
+// แพ็กเกจนาทีของลูกค้า (Growth 4,000 บาท / 1,000 นาที ตามหน้าแพ็กเกจในเว็บ)
+export const MONTHLY_MINUTES = 1000;
 
 // นาทีที่ใช้ในเดือนนี้ (เวลาไทย) นับเฉพาะสายที่วางแล้ว
 export function monthMinutesUsed(calls, now = Date.now()) {

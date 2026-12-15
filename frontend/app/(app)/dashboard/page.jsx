@@ -204,8 +204,8 @@ export default function Dashboard() {
       {lowMinutes !== null && lowMinutes > 0 && !loading && stats.left <= lowMinutes && (
         <div className="alert" role="alert">
           {stats.left === 0
-            ? `นาทีของเดือนนี้หมดแล้ว (${MONTHLY_MINUTES} นาที) บอทจะรับสายไม่ได้จนกว่าจะเติมนาที`
-            : `นาทีใกล้หมด เหลือ ${stats.left} นาที จาก ${MONTHLY_MINUTES} นาที (แจ้งเตือนเมื่อเหลือไม่เกิน ${lowMinutes} นาที)`}
+            ? `นาทีของเดือนนี้หมดแล้ว (${MONTHLY_MINUTES.toLocaleString('th-TH')} นาที) บอทจะรับสายไม่ได้จนกว่าจะเติมนาที`
+            : `นาทีใกล้หมด เหลือ ${stats.left} นาที จาก ${MONTHLY_MINUTES.toLocaleString('th-TH')} นาที (แจ้งเตือนเมื่อเหลือไม่เกิน ${lowMinutes} นาที)`}
         </div>
       )}
 
@@ -228,7 +228,7 @@ export default function Dashboard() {
           <div className="usage-text">
             <span className="label">นาทีคงเหลือเดือนนี้</span>
             <span className="value">{stats.left} <small>นาที</small></span>
-            <span className="label">ใช้ไป {stats.monthMin} จาก {MONTHLY_MINUTES} นาที</span>
+            <span className="label">ใช้ไป {stats.monthMin.toLocaleString('th-TH')} จาก {MONTHLY_MINUTES.toLocaleString('th-TH')} นาที</span>
           </div>
         </div>
       </section>
