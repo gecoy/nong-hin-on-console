@@ -99,6 +99,13 @@ export const MCP_TOOLS = [
 const filledLines = (text) => String(text || '').split('\n').filter((line) => line.trim() && !/[:：]\s*$/.test(line)).join('\n');
 const botProfile = ({ greeting = '', persona = '', instructions = '' } = {}) => ({ greeting, persona, instructions: filledLines(instructions) });
 
+const ORDER_KEYS = ['stone_type', 'size', 'quantity', 'delivery_location'];
+const lastOrder = (enquiry) => {
+  const order = {};
+  for (const key of ORDER_KEYS) if (enquiry?.[key]) order[key] = enquiry[key];
+  return Object.keys(order).length ? order : null;
+};
+
 const brief = (value, max) => (typeof value === 'string' && value.length > max ? `${value.slice(0, max - 1)}…` : value || '');
 
 // ทุกอย่างที่บอทต้องใช้ในสาย รวมเป็นการเรียกครั้งเดียว ลดจำนวนรอบที่บอทต้องหยุดรอเครื่องมือ
@@ -115,7 +122,13 @@ async function startCall(repo, rawPhone) {
   return {
     profile: botProfile(profile),
     customer: customer ? { name: customer.name, company: customer.company ?? null, note: customer.note ?? null } : null,
-    last_call: last ? { started_at: last.started_at, topic: last.topic ?? null, summary: brief(last.summary, 300) } : null,
+    // รายละเอียดออเดอร์ครั้งก่อน ให้บอทตอบได้เมื่อลูกค้าบอกว่า "ขนาดเดิม" หรือ "ส่งที่เดิม" โดยไม่ต้องเรียกเครื่องมืออื่น
+    last_call: last ? {
+      started_at: last.started_at,
+      topic: last.topic ?? null,
+      summary: brief(last.summary, 300),
+      order: lastOrder(last.enquiry),
+    } : null,
     products: products.filter(({ enabled }) => enabled).slice(0, 60).map(({ name, category, description, questions }) => ({
       name, category, description: brief(description, 160), questions: questions ?? [],
     })),

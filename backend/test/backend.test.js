@@ -855,11 +855,12 @@ test('MCP start_call คืนโปรไฟล์ ลูกค้า สาย
     await req('PUT', '/api/agent-profile', { greeting: 'สวัสดีค่ะ ทดสอบ', persona: '', instructions: '' });
     await req('POST', '/api/products', { name: 'แกรนิตดำ', category: 'หินแกรนิต', description: 'ดำเรียบ', enabled: true, questions: ['เตรียมพื้นที่แล้วหรือยังคะ'] });
     await req('POST', '/api/products', { name: 'หินอ่อนเขียว', category: 'หินอ่อน', description: '', enabled: false });
-    await req('POST', '/api/calls', { caller_phone: '0891111187', summary: 'สายก่อนหน้า', topic: 'สอบถามสินค้า' });
+    await req('POST', '/api/calls', { caller_phone: '0891111187', summary: 'สายก่อนหน้า', topic: 'สอบถามสินค้า', enquiry: { stone_type: 'แกรนิตดำ', size: '60 x 60 ซม.', quantity: '100 ตร.ม.', delivery_location: 'บางนา', name: 'ทีม' } });
     const res = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'start_call', arguments: { phone: '0891111187' } } });
     const data = JSON.parse((await res.json()).result.content[0].text);
     assert.equal(data.profile.greeting, 'สวัสดีค่ะ ทดสอบ');
     assert.equal(data.last_call.summary, 'สายก่อนหน้า');
+    assert.deepEqual(data.last_call.order, { stone_type: 'แกรนิตดำ', size: '60 x 60 ซม.', quantity: '100 ตร.ม.', delivery_location: 'บางนา' });
     assert.deepEqual(data.products.map((p) => p.name), ['แกรนิตดำ']);
     assert.deepEqual(data.products[0].questions, ['เตรียมพื้นที่แล้วหรือยังคะ']);
     const noPhone = await req('POST', '/api/mcp', { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'start_call', arguments: {} } });
